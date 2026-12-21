@@ -196,7 +196,7 @@ export function importSVG(svgText, { fitW = 900, fitH = 1600 } = {}) {
   const root = doc.documentElement;
   if (!root || root.nodeName.toLowerCase() !== 'svg') throw new Error('This file is not an SVG drawing.');
   const holder = document.createElement('div');
-  holder.style.cssText = 'position:absolute;left:-99999px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden';
+  holder.style.cssText = 'position:absolute;left:-99999px;top:0;width:10px;height:10px;overflow:hidden;opacity:0;pointer-events:none';
   const svg = document.importNode(root, true);
   let unit = 25.4 / 96; // mm per user unit
   const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(parseFloat);

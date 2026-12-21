@@ -33,46 +33,54 @@ function chooseCover(bb, fields) {
   return { fields: chosen, cuts };
 }
 
-// Cut a run along horizontal lines. Returns pieces grouped top band first.
-function cutRun(pts, cuts, joinDist, locks) {
-  const band = (yy) => { let b = 0; for (const c of cuts) if (yy > c) b++; return b; };
+// The parts of a polyline that lie inside the horizontal strip lo <= y <= hi.
+function clipStrip(pts, lo, hi) {
   const frags = [];
-  let cur = { band: band(pts[0].y), pts: [pts[0]] };
+  let cur = pts[0].y >= lo && pts[0].y <= hi ? [pts[0]] : null;
   for (let i = 1; i < pts.length; i++) {
-    const q = pts[i];
-    const bq = band(q.y);
-    let from = pts[i - 1];
-    while (cur.band !== bq) {
-      const down = bq > cur.band;
-      const c = down ? cuts[cur.band] : cuts[cur.band - 1];
-      const t = q.y === from.y ? 0 : (c - from.y) / (q.y - from.y);
-      const X = { x: from.x + (q.x - from.x) * t, y: c };
-      cur.pts.push(X);
-      frags.push(cur);
-      cur = { band: cur.band + (down ? 1 : -1), pts: [X] };
-      from = X;
+    const a = pts[i - 1], p = pts[i];
+    const dy = p.y - a.y;
+    let t0 = 0, t1 = 1;
+    if (dy === 0) {
+      if (a.y < lo || a.y > hi) t0 = 2; // outside
+    } else {
+      const tl = (lo - a.y) / dy, th = (hi - a.y) / dy;
+      t0 = Math.max(0, Math.min(tl, th));
+      t1 = Math.min(1, Math.max(tl, th));
     }
-    cur.pts.push(q);
+    if (t0 > t1) { if (cur) { frags.push(cur); cur = null; } continue; }
+    const at = (t) => ({ x: a.x + (p.x - a.x) * t, y: a.y + dy * t });
+    if (!cur) cur = [t0 > 0 ? at(t0) : a];
+    cur.push(t1 < 1 ? at(t1) : p);
+    if (t1 < 1) { frags.push(cur); cur = null; }
   }
-  frags.push(cur);
+  if (cur) frags.push(cur);
+  return frags;
+}
 
+// Cut a run along horizontal lines. Returns pieces grouped top band first. Neighbouring pieces
+// overlap by 2 x `overlap`, so a hair of misalignment between hoopings does not open a gap.
+function cutRun(pts, cuts, joinDist, locks, overlap = 5) {
   const pieces = [];
   for (let b = 0; b <= cuts.length; b++) {
+    const lo = b > 0 ? cuts[b - 1] - overlap : -Infinity;
+    const hi = b < cuts.length ? cuts[b] + overlap : Infinity;
     let acc = null;
     const flush = () => {
       if (!acc) return;
       const clean = dedupe(acc, 0.5);
-      if (clean.length >= 2) pieces.push(locks ? addLocks(clean) : clean);
+      let L = 0;
+      for (let i = 1; i < clean.length; i++) L += Math.hypot(clean[i].x - clean[i - 1].x, clean[i].y - clean[i - 1].y);
+      if (clean.length >= 2 && L >= 3) pieces.push(locks ? addLocks(clean) : clean);
       acc = null;
     };
-    for (const f of frags) {
-      if (f.band !== b) continue;
+    for (const f of clipStrip(pts, lo, hi)) {
       if (acc) {
-        const e = acc[acc.length - 1], s = f.pts[0];
-        if (Math.hypot(e.x - s.x, e.y - s.y) <= joinDist) { for (const p of f.pts) acc.push(p); continue; }
+        const e = acc[acc.length - 1], st = f[0];
+        if (Math.hypot(e.x - st.x, e.y - st.y) <= joinDist) { for (const q of f) acc.push(q); continue; }
         flush();
       }
-      acc = f.pts.slice();
+      acc = f.slice();
     }
     flush();
   }
@@ -81,7 +89,25 @@ function cutRun(pts, cuts, joinDist, locks) {
 
 // runs:   [{ pts: [{x,y}], color, src? }]
 // fields: from hoopGeometry().fields (usable windows)
-export function splitRuns(runs, fields, { keepOrder = false, joinDist = 30, locks = true } = {}) {
+//
+// The same design can often be sewn with different sets of hoop positions (a tall part can be cut
+// between Top and Bottom, or between Middle and Bottom...). Every combination of positions is
+// tried and the one needing the fewest hoopings (then the fewest cuts) wins.
+export function splitRuns(runs, fields, opts = {}) {
+  const full = splitWith(runs, fields, opts);
+  const n = fields.length;
+  if (n < 3 || n > 5 || full.problems.length || full.sections.length <= 1) return full;
+  let best = full;
+  for (let mask = 1; mask < (1 << n) - 1; mask++) {
+    const sub = fields.filter((f, i) => mask & (1 << i));
+    const r = splitWith(runs, sub, opts);
+    if (r.problems.length) continue;
+    if (r.sections.length < best.sections.length || (r.sections.length === best.sections.length && r.cutCount < best.cutCount)) best = r;
+  }
+  return best;
+}
+
+function splitWith(runs, fields, { keepOrder = false, joinDist = 30, locks = true } = {}) {
   const problems = [];
   let units = [];
   let cutCount = 0;
@@ -111,7 +137,8 @@ export function splitRuns(runs, fields, { keepOrder = false, joinDist = 30, lock
     if (keepOrder) { preds[j] = j ? [j - 1] : []; continue; }
     const list = [];
     const bj = units[j].bb;
-    for (let i = 0; i < j; i++) if (bboxIntersects(units[i].bb, bj, 2)) list.push(i);
+    // (the pieces of one divided run only meet at their joint: either may be sewn first)
+    for (let i = 0; i < j; i++) if (units[i].run !== units[j].run && bboxIntersects(units[i].bb, bj, 2)) list.push(i);
     preds[j] = list;
   }
   const fitMask = units.map((u) => { let m = 0; for (const f of u.fits) m |= 1 << f; return m; });
@@ -158,18 +185,37 @@ export function splitRuns(runs, fields, { keepOrder = false, joinDist = 30, lock
 // Positioning tacks: two tiny knots in opposite corners of the usable window. Brother machines
 // centre whatever they load, so giving every section the same outer extent keeps the sections
 // lined up with each other when the hoop is moved between positions.
-export function tackRuns(field, color) {
-  const w = field.halfW, h = field.halfH, s = 8;
-  return [
-    { color, tack: true, pts: [{ x: field.cx - w, y: field.cy - h }, { x: field.cx - w + s, y: field.cy - h }, { x: field.cx - w, y: field.cy - h + s }, { x: field.cx - w, y: field.cy - h }] },
-    { color, tack: true, pts: [{ x: field.cx + w, y: field.cy + h }, { x: field.cx + w - s, y: field.cy + h }, { x: field.cx + w, y: field.cy + h - s }, { x: field.cx + w, y: field.cy + h }] },
-  ];
+// `flip` uses the other pair of corners (top-right and bottom-left).
+export function tackRuns(field, color, flip = false) {
+  const w = field.halfW, h = field.halfH, s = 8, k = flip ? -1 : 1;
+  const tack = (sx, sy) => {
+    const x = field.cx + sx * w, y = field.cy + sy * h;
+    return { color, tack: true, pts: [{ x, y }, { x: x - sx * s, y }, { x, y: y - sy * s }, { x, y }] };
+  };
+  return [tack(-k, -1), tack(k, 1)];
+}
+
+// Pick the pair of corners whose tacks stay clear of the design, so they are easy to pick out later.
+export function tackFlip(field, sections, clear = 40) {
+  const gap = (flip) => {
+    const k = flip ? -1 : 1;
+    const cs = [{ x: field.cx - k * field.halfW, y: field.cy - field.halfH }, { x: field.cx + k * field.halfW, y: field.cy + field.halfH }];
+    let min = Infinity;
+    for (const sec of sections) for (const u of sec.runs) {
+      if (cs.every((c) => c.x < u.bb.x0 - min || c.x > u.bb.x1 + min || c.y < u.bb.y0 - min || c.y > u.bb.y1 + min)) continue;
+      for (const p of u.pts) for (const c of cs) { const d = Math.hypot(p.x - c.x, p.y - c.y); if (d < min) min = d; }
+    }
+    return min;
+  };
+  const a = gap(false);
+  if (a >= clear) return false;
+  return gap(true) > a;
 }
 
 // The complete run list for one section file, with coordinates still in hoop space.
-export function sectionRuns(section, { tacks = true } = {}) {
+export function sectionRuns(section, { tacks = true, flip = false } = {}) {
   if (!tacks || !section.runs.length) return section.runs.slice();
   const first = section.runs[0];
-  const t = tackRuns(section.field, first.color);
+  const t = tackRuns(section.field, first.color, flip);
   return [...t, { ...first, stopBefore: true }, ...section.runs.slice(1)];
 }

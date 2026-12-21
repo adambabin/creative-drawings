@@ -1,0 +1,380 @@
+// Dialogs: lettering, export (with multi-position hoop split), help and welcome.
+
+import { S, checkpoint, refresh, setSelection, setDesign, markWelcome, scheduleSave } from './store.js';
+import { h, icon, modal, toast, mm } from './dom.js';
+import { FONTS, loadFont, layoutText, makeText, updateText } from '../core/text.js';
+import { stitchPreset, newDesign, makePath } from '../core/model.js';
+import { threadHex, threadName } from '../core/threads.js';
+import { makeZip } from '../core/zip.js';
+import { planExport, guideText, threadList, safeName } from './exporting.js';
+import { drawPreview, fitView } from './render.js';
+import { download, canShareFiles, shareFiles } from './io.js';
+import { setTool } from './tools.js';
+
+// ---------------------------------------------------------------- lettering
+const lastText = { fontId: 'poppins', size: 15, style: 'satin' };
+const styleOf = (st) => (st.type === 'fill' ? (st.len >= 60 ? 'satin' : 'tatami') : 'outline');
+const styleStitch = (style) => (style === 'satin' ? stitchPreset('satinfill') : style === 'tatami' ? stitchPreset('fill') : stitchPreset('bean'));
+
+export function textDialog({ x = 0, y = 0, edit = null } = {}) {
+  const scale = edit ? Math.sqrt(Math.abs(edit.m[0] * edit.m[3] - edit.m[1] * edit.m[2])) || 1 : 1;
+  const st = {
+    text: edit ? edit.text : '',
+    fontId: edit ? edit.font : lastText.fontId,
+    size: edit ? Math.round(edit.size * scale * 10) / 10 : lastText.size,
+    spacing: edit ? Math.round(edit.spacing * scale * 10) / 10 : 0,
+    style: edit ? styleOf(edit.stitch) : lastText.style,
+  };
+  const color = edit ? edit.color : S.color;
+  let seq = 0;
+
+  const area = h('textarea', { placeholder: 'Type your words here', rows: 2, value: st.text, autocapitalize: 'sentences' });
+  const fontSel = h('select', { class: 'select' }, FONTS.map((f) => h('option', { value: f.id, selected: f.id === st.fontId }, f.name)));
+  const size = h('input', { class: 'input', type: 'number', min: 4, max: 120, step: 0.5, value: st.size, inputMode: 'decimal' });
+  const spacing = h('input', { class: 'input', type: 'number', min: -3, max: 20, step: 0.1, value: st.spacing, inputMode: 'decimal' });
+  const cv = h('canvas', { style: { width: '100%', height: '150px', background: S.fabric, borderRadius: '10px', border: '1px solid var(--line)' } });
+  const info = h('p', { class: 'note' });
+  const seg = h('div', { class: 'seg' });
+  const styles = [['satin', 'Satin look', 'Long glossy stitches across each letter. Best for most lettering.'], ['tatami', 'Textured fill', 'Rows of shorter stitches. Best for big, bold letters.'], ['outline', 'Outline only', 'Just the outline of each letter, sewn three times.']];
+  const drawSeg = () => seg.replaceChildren(...styles.map(([k, label, title]) => h('button', { class: st.style === k ? 'on' : '', title, onclick: () => { st.style = k; drawSeg(); preview(); } }, label)));
+
+  async function preview() {
+    const my = ++seq;
+    st.text = area.value;
+    st.fontId = fontSel.value;
+    st.size = Math.max(4, Math.min(120, parseFloat(size.value) || 15));
+    st.spacing = Math.max(-3, Math.min(20, parseFloat(spacing.value) || 0));
+    let font;
+    try { font = await loadFont(st.fontId); } catch { info.textContent = 'This font could not be loaded. Check your connection and try again.'; return; }
+    if (my !== seq) return;
+    const glyphs = st.text.trim() ? layoutText(font, st.text, { size: st.size, spacing: st.spacing }) : [];
+    const r = Math.min(3, window.devicePixelRatio || 1);
+    const cw = cv.clientWidth || 500, ch = cv.clientHeight || 150;
+    cv.width = cw * r; cv.height = ch * r;
+    const c = cv.getContext('2d');
+    c.setTransform(r, 0, 0, r, 0, 0);
+    c.clearRect(0, 0, cw, ch);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const rings of glyphs) for (const ring of rings) for (const p of ring) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    if (!glyphs.length) { info.textContent = 'Height is the height of a capital letter.'; return; }
+    const w = x1 - x0, hgt = y1 - y0;
+    const k = Math.min((cw - 30) / w, (ch - 30) / hgt, 1.2);
+    c.translate(cw / 2 - ((x0 + x1) / 2) * k, ch / 2 - ((y0 + y1) / 2) * k);
+    c.scale(k, k);
+    c.fillStyle = threadHex(color);
+    c.strokeStyle = threadHex(color);
+    c.lineWidth = 3;
+    for (const rings of glyphs) {
+      c.beginPath();
+      for (const ring of rings) { ring.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.closePath(); }
+      if (st.style === 'outline') c.stroke(); else c.fill('nonzero');
+    }
+    const small = st.size < 6 ? ' Letters under 6 mm tall are hard to sew cleanly.' : '';
+    info.textContent = `${mm(w)} × ${mm(hgt)} mm.${small}`;
+  }
+
+  async function apply() {
+    await preview();
+    if (!st.text.trim()) { toast('Type some text first.'); area.focus(); return; }
+    let font;
+    try { font = await loadFont(st.fontId); } catch { toast('This font could not be loaded.', 'bad'); return; }
+    checkpoint();
+    if (edit) {
+      if (styleOf(edit.stitch) !== st.style) {
+        const angle = edit.stitch.angle;
+        edit.stitch = styleStitch(st.style);
+        if (edit.stitch.type === 'fill' && angle !== undefined) edit.stitch.angle = angle;
+      }
+      updateText(edit, font, { text: st.text, fontId: st.fontId, size: st.size / scale, spacing: st.spacing / scale });
+      setSelection([edit.id]);
+    } else {
+      const obj = makeText(font, { text: st.text, fontId: st.fontId, size: st.size, spacing: st.spacing, stitch: styleStitch(st.style), color, x, y });
+      S.design.objects.push(obj);
+      setSelection([obj.id]);
+      Object.assign(lastText, { fontId: st.fontId, size: st.size, style: st.style });
+    }
+    dlg.close();
+    setTool('select');
+    if (!S.design.objects.find((o) => S.sel.includes(o.id)).stitches.length) toast('These letters are too small or thin to fill. Try a bigger size or the Outline style.', 'bad');
+  }
+
+  const body = [
+    h('label', { class: 'field' }, h('span', null, 'Text (press Enter for a new line)'), area),
+    h('div', { class: 'grid2' },
+      h('label', { class: 'field' }, h('span', null, 'Font'), fontSel),
+      h('div', { class: 'field' }, h('span', null, 'Stitch style'), seg)),
+    h('div', { class: 'grid2' },
+      h('label', { class: 'field' }, h('span', null, 'Letter height (mm)'), size),
+      h('label', { class: 'field' }, h('span', null, 'Extra space between letters (mm)'), spacing)),
+    cv, info,
+  ];
+  const dlg = modal({
+    title: edit ? 'Edit lettering' : 'Add lettering', body,
+    foot: [h('button', { class: 'btn outline', onclick: () => dlg.close() }, 'Cancel'), h('button', { class: 'btn primary', onclick: apply }, edit ? 'Update' : 'Add to design')],
+    onClose: () => { if (!edit && S.tool === 'text') setTool('select'); },
+  });
+  for (const el of [area, size, spacing]) el.addEventListener('input', preview);
+  fontSel.addEventListener('change', preview);
+  drawSeg();
+  preview();
+  setTimeout(() => area.focus(), 30);
+}
+
+// ---------------------------------------------------------------- export
+const exportOpts = { tacks: true, keepOrder: false };
+
+function previewCanvas(plan, file, single) {
+  const cv = h('canvas');
+  requestAnimationFrame(() => drawPreview(cv, { runs: file.runs, g: plan.g, field: plan.multi ? file.field : null, tackRuns: file.tacks }));
+  if (single) cv.style.cssText = 'width:120px;height:120px';
+  return cv;
+}
+
+function chips(colors) {
+  return h('div', { class: 'chips' }, colors.map((c) => h('span', { class: 'swatch sm', style: { background: threadHex(c), cursor: 'default' }, title: threadName(c) })));
+}
+
+function printGuide(design, plan, opts) {
+  document.getElementById('print-root')?.remove();
+  const thumbs = plan.files.map((f) => {
+    const cv = document.createElement('canvas');
+    cv.width = 180; cv.height = 300;
+    drawPreview(cv, { runs: f.runs, g: plan.g, field: plan.multi ? f.field : null, tackRuns: f.tacks });
+    return cv.toDataURL('image/png');
+  });
+  const steps = plan.files.map((f, i) => h('div', { class: 'p-step' },
+    h('img', { src: thumbs[i], alt: '' }),
+    h('div', null,
+      h('h2', { style: { marginTop: 0 } }, plan.multi ? `Step ${i + 1}: hoop position ${f.field.label.toUpperCase()}` : 'File'),
+      h('div', null, `File: ${f.name}`),
+      h('div', null, `${f.stats.stitches.toLocaleString()} stitches · ${mm(f.stats.width)} × ${mm(f.stats.height)} mm`),
+      plan.multi && !opts.tacks && f.offset ? h('div', null, h('b', null, `Move the pattern on the machine ${mm(Math.abs(f.offset.dx))} mm ${f.offset.dx >= 0 ? 'right' : 'left'} and ${mm(Math.abs(f.offset.dy))} mm ${f.offset.dy >= 0 ? 'down' : 'up'} from centre.`)) : null,
+      h('div', { style: { marginTop: '4pt' } }, 'Threads in order:'),
+      h('ol', null, threadList(f).map((t) => h('li', null, t))))));
+  const intro = plan.multi ? h('ul', null,
+    h('li', null, 'Hoop the fabric once, with stabiliser, and leave it in the hoop until every file is sewn. Between files only the hoop moves to another position on the machine.'),
+    h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle, with the hoop seen as on screen. Top is the end farthest from you.'),
+    h('li', null, 'Do not move, rotate or resize the pattern on the machine screen.'),
+    opts.tacks
+      ? h('li', null, 'Each file starts with two tiny positioning tacks in opposite corners. The machine stops after them: snip the thread between the two tacks and press start again. Pick the tacks out at the end.')
+      : h('li', null, 'Positioning tacks are off, so move each pattern on the machine screen by the amount shown for its step before sewing.'),
+    h('li', null, 'First time? Sew a test on scrap fabric to check that the sections meet.')) : null;
+  const root = h('div', { id: 'print-root' },
+    h('h1', null, `${design.name}: stitch-out guide`),
+    h('div', null, plan.g.hoop.name), intro, steps,
+    h('p', null, 'Colours are the nearest Brother thread colours; use any thread you like.'));
+  document.body.append(root);
+  const done = () => { root.remove(); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 150);
+}
+
+export function exportDialog() {
+  const design = S.design;
+  let base = safeName(design.name);
+  let plan = null;
+  const body = h('div');
+  const dlg = modal({ title: 'Export PES', body, wide: true });
+  const files = () => plan.files.map((f) => ({ name: f.name, data: f.bytes }));
+  const guideFile = () => ({ name: `${plan.base}_guide.txt`, data: new TextEncoder().encode(guideText(design, plan, exportOpts)) });
+
+  const showProblems = () => {
+    const ids = [...new Set(plan.problems.map((p) => p.src).filter(Boolean))];
+    dlg.close();
+    setTool('select');
+    setSelection(ids);
+    refresh();
+  };
+
+  function render() {
+    try {
+      plan = planExport(design, { ...exportOpts, base });
+    } catch (e) {
+      body.replaceChildren(h('div', { class: 'callout bad' }, `Something went wrong while preparing the files: ${e && e.message ? e.message : e}`));
+      dlg.foot.replaceChildren(h('button', { class: 'btn outline', onclick: () => dlg.close() }, 'Close'));
+      return;
+    }
+    const g = plan.g;
+    const out = [];
+    const ok = !plan.empty && !plan.problems.length && !plan.tooBig && plan.files.length > 0;
+
+    if (plan.empty) {
+      out.push(h('div', { class: 'callout info' }, 'There is nothing to export yet. Draw something, add lettering, or import a design first.'));
+    } else if (plan.problems.length) {
+      const n = new Set(plan.problems.map((p) => p.src)).size;
+      out.push(h('div', { class: 'callout bad' },
+        h('b', null, `${n} part${n === 1 ? '' : 's'} of the design ${n === 1 ? 'reaches' : 'reach'} outside the area this hoop can sew `),
+        `(${mm(g.area.x1 - g.area.x0, 0)} × ${mm(g.area.y1 - g.area.y0, 0)} mm). ${n === 1 ? 'It is' : 'They are'} outlined in red on the hoop. Move or shrink ${n === 1 ? 'it' : 'them'}, then export again. `,
+        h('div', { style: { marginTop: '8px' } }, h('button', { class: 'btn outline small', onclick: showProblems }, 'Show me'))));
+    } else if (plan.tooBig) {
+      out.push(h('div', { class: 'callout bad' },
+        h('b', null, `The design is ${mm(plan.tooBig.w)} × ${mm(plan.tooBig.h)} mm, too big for the 100 × 100 mm hoop. `),
+        'Make it smaller, or switch to the SA434 / EF71 multi-position hoop (Design panel → Hoop).'));
+    }
+
+    if (ok) {
+      const name = h('input', { class: 'input', type: 'text', value: base, maxLength: 40, spellcheck: false });
+      name.addEventListener('change', () => { base = safeName(name.value); render(); });
+      out.push(h('label', { class: 'field' }, h('span', null, 'File name'), name));
+
+      if (plan.multi) {
+        const n = plan.files.length;
+        const route = plan.files.map((f) => f.field.label).join(' → ');
+        out.push(h('div', { class: 'callout info' },
+          n === 1
+            ? h('span', null, h('b', null, `Everything fits in one hoop position (${route}). `), 'One file, no hoop moves.')
+            : h('span', null, h('b', null, `${n} files, sewn in this order: ${route}. `), 'Hoop the fabric once; between files only the hoop moves on the machine.'),
+          plan.cutCount ? h('div', { style: { marginTop: '4px' } }, `${plan.cutCount} long part${plan.cutCount === 1 ? ' is' : 's are'} divided between two positions. The pieces meet where the positions overlap.`) : null,
+          plan.forcedOrder ? h('div', { style: { marginTop: '4px' } }, 'This design has a great many separate pieces, so it is exported in its exact sewing order.') : null));
+      }
+
+      out.push(h('div', { class: 'sections' }, plan.files.map((f, i) =>
+        h('div', { class: `sec-card ${plan.multi ? '' : 'single'}` },
+          previewCanvas(plan, f, !plan.multi),
+          h('div', { class: 'sec-info' },
+            h('div', { class: 't' }, plan.multi ? [`Step ${i + 1}`, h('span', { class: `pos-tag ${f.field.id}` }, f.field.label)] : 'Design'),
+            h('div', { class: 'fn' }, f.name),
+            h('div', null, `${f.stats.stitches.toLocaleString()} stitches`),
+            h('div', null, `${mm(f.stats.width)} × ${mm(f.stats.height)} mm`),
+            chips(f.colors.slice(f.tackStop ? 1 : 0)),
+            h('button', { class: 'btn outline small', onclick: () => download(f.name, f.bytes) }, icon('import'), 'Download'))))));
+
+      if (plan.multi) {
+        const tacks = h('input', { type: 'checkbox', checked: exportOpts.tacks });
+        tacks.addEventListener('change', () => { exportOpts.tacks = tacks.checked; render(); });
+        const keep = h('input', { type: 'checkbox', checked: exportOpts.keepOrder });
+        keep.addEventListener('change', () => { exportOpts.keepOrder = keep.checked; render(); });
+        const spacing = h('input', { class: 'input', type: 'number', step: 0.1, min: 20, max: 60, value: (design.spacing / 10).toFixed(1), style: { width: '90px' } });
+        spacing.addEventListener('change', () => {
+          const v = parseFloat(spacing.value);
+          if (!Number.isFinite(v) || v < 20 || v > 60) { spacing.value = (design.spacing / 10).toFixed(1); return; }
+          checkpoint(); design.spacing = Math.round(v * 10); refresh(); render();
+        });
+        const margin = h('input', { class: 'input', type: 'number', step: 0.5, min: 0, max: 10, value: (design.margin / 10).toFixed(1), style: { width: '90px' } });
+        margin.addEventListener('change', () => {
+          const v = parseFloat(margin.value);
+          if (!Number.isFinite(v) || v < 0 || v > 10) { margin.value = (design.margin / 10).toFixed(1); return; }
+          checkpoint(); design.margin = Math.round(v * 10); refresh(); render();
+        });
+        out.push(
+          h('label', { class: 'opt' }, tacks, h('span', null, 'Add positioning tacks (recommended)',
+            h('small', null, 'Two tiny knots in opposite corners at the start of each file. They make the machine place every file in exactly the same spot, so the sections line up. The machine stops after them so you can snip the thread between them.'))),
+          !exportOpts.tacks ? h('div', { class: 'callout' }, 'Without tacks the machine centres each file by itself. Before sewing each file you must move the pattern on the machine screen by the amounts in the stitch-out guide.') : null,
+          h('label', { class: 'opt' }, keep, h('span', null, 'Keep my exact sewing order',
+            h('small', null, 'Off: parts that do not touch are regrouped so the hoop moves as few times as possible. Overlapping parts always keep their order.'))),
+          h('details', { class: 'adv' }, h('summary', null, 'Hoop fine-tuning'),
+            h('div', { class: 'row' }, h('span', { class: 'lbl', style: { flex: '0 0 190px' } }, 'Distance between positions'), h('div', { class: 'unit', 'data-unit': 'mm' }, spacing)),
+            h('div', { class: 'row' }, h('span', { class: 'lbl', style: { flex: '0 0 190px' } }, 'Safety margin at the edges'), h('div', { class: 'unit', 'data-unit': 'mm' }, margin)),
+            h('p', { class: 'note' }, 'The SA434 / EF71 positions are 36 mm apart. If a test sew-out shows a small gap or overlap where sections meet, nudge the distance by that amount and export again.')));
+      }
+      out.push(h('p', { class: 'note' }, 'To send a file to your machine with Artspira: in the app open My Creations, tap +, choose Import External Files and pick the .pes file. Thread colours are the nearest Brother colours.'));
+    }
+
+    body.replaceChildren(...out.flat().filter(Boolean));
+
+    const foot = [];
+    if (ok) {
+      const many = plan.files.length > 1;
+      if (plan.multi) foot.push(h('button', { class: 'btn outline', onclick: () => printGuide(design, plan, exportOpts), title: 'A printable sheet with the order, hoop positions and thread colours' }, 'Print guide'));
+      if (canShareFiles()) foot.push(h('button', { class: 'btn outline', onclick: () => shareFiles(files(), design.name) }, icon('share'), 'Share'));
+      if (many) {
+        foot.push(h('button', { class: 'btn outline', onclick: () => download(`${plan.base}.zip`, makeZip([...files(), guideFile()]), 'application/zip') }, 'Download as ZIP'));
+        foot.push(h('button', { class: 'btn primary', onclick: () => { plan.files.forEach((f, i) => setTimeout(() => download(f.name, f.bytes), i * 450)); toast(`Downloading ${plan.files.length} PES files…`); } }, icon('import'), `Download ${plan.files.length} files`));
+      } else {
+        foot.push(h('button', { class: 'btn primary', onclick: () => download(plan.files[0].name, plan.files[0].bytes) }, icon('import'), 'Download PES'));
+      }
+    } else {
+      foot.push(h('button', { class: 'btn outline', onclick: () => dlg.close() }, 'Close'));
+    }
+    dlg.foot.replaceChildren(...foot.filter(Boolean));
+  }
+  render();
+}
+
+// ---------------------------------------------------------------- example design
+export function exampleDesign() {
+  const d = newDesign();
+  d.name = 'Tulip';
+  const P = (list) => list.map(([x, y]) => ({ x: x * 10, y: y * 10 }));
+  const add = (name, color, stitch, pts, closed, smooth = true) => d.objects.push(makePath({ name, color, stitch, smooth, paths: [{ pts: P(pts), closed }] }));
+  add('Stem', 19, { ...stitchPreset('satin'), width: 32 }, [[0, 78], [1.5, 40], [-1, 5], [0, -28]], false);
+  add('Left leaf', 19, { ...stitchPreset('fill'), angle: 60 }, [[-1, 62], [-14, 44], [-25, 18], [-28, -2], [-16, 14], [-4, 38]], true);
+  add('Right leaf', 49, { ...stitchPreset('fill'), angle: 120 }, [[1, 50], [12, 34], [22, 10], [24, -8], [13, 6], [3, 28]], true);
+  add('Petal left', 5, { ...stitchPreset('fill'), angle: 80 }, [[-2, -26], [-16, -34], [-22, -52], [-18, -72], [-9, -58], [-3, -44]], true);
+  add('Petal right', 5, { ...stitchPreset('fill'), angle: 100 }, [[2, -26], [16, -34], [22, -52], [18, -72], [9, -58], [3, -44]], true);
+  add('Petal middle', 7, { ...stitchPreset('fill'), angle: 90 }, [[0, -24], [-10, -40], [-9, -60], [0, -78], [9, -60], [10, -40]], true);
+  add('Petal outline', 20, stitchPreset('bean'), [[-18, -72], [-9, -58], [0, -78], [9, -58], [18, -72]], false);
+  return d;
+}
+
+export function loadExample() {
+  setDesign(exampleDesign());
+  fitView();
+  refresh();
+  toast('Example loaded. It is taller than one hoop position, so Export splits it into two files.');
+}
+
+// ---------------------------------------------------------------- help
+const K = (...keys) => keys.map((k, i) => [i ? ' ' : '', h('kbd', null, k)]);
+
+function helpBody() {
+  return [
+    h('h4', { style: { marginTop: 0 } }, 'Making a design'),
+    h('ul', null,
+      h('li', null, h('b', null, 'Line, Fill, Draw, Box, Oval'), ' draw shapes that are turned into stitches straight away. Change the stitch type (line, triple line, satin, fill), density, angle and thread colour in the panel on the right.'),
+      h('li', null, h('b', null, 'Text'), ' adds lettering in seven fonts.'),
+      h('li', null, h('b', null, 'File → Import'), ' opens PES and DST embroidery files, SVG artwork (turned into shapes), or a photo to trace over.'),
+      h('li', null, 'Parts are sewn in the order of the ', h('b', null, 'Sew order'), ' list. Use the arrows there to change it.'),
+      h('li', null, h('b', null, 'Preview'), ' plays the stitch-out so you can watch how it will sew.')),
+    h('h4', null, 'Editing individual stitches'),
+    h('ul', null,
+      h('li', null, 'Select a part and choose the ', h('b', null, 'Stitches'), ' tool (or double-click the part). Every needle point becomes a dot.'),
+      h('li', null, 'Drag a dot to move it. Shift-click or drag a box to select several. Double-click a thread to add a stitch there. ', K('Delete'), ' removes the selected stitches.'),
+      h('li', null, K('[', ']'), ' step through the stitches one by one, arrow keys nudge by 0.1 mm, ', K('I'), ' inserts a stitch, ', K('J'), ' turns a stitch into a jump (trim).'),
+      h('li', null, 'The ', h('b', null, 'Punch'), ' tool places stitches one click at a time for fully hand-made details.'),
+      h('li', null, 'Hand-edited parts are marked “edited”. They keep your changes until you change the part’s shape or stitch settings.')),
+    h('h4', null, 'The multi-position hoop (SA434 / EF71)'),
+    h('ul', null,
+      h('li', null, 'The hoop is 100 × 172 mm, but the machine sews 100 × 100 mm at a time. The hoop clips on in three positions: ', h('span', { class: 'pos-tag top' }, 'Top'), ' ', h('span', { class: 'pos-tag middle' }, 'Middle'), ' ', h('span', { class: 'pos-tag bottom' }, 'Bottom'), ', shown by the brackets next to the hoop.'),
+      h('li', null, h('b', null, 'Export PES'), ' splits the design into one file per position and tells you the order. Parts too tall for one position are divided where two positions overlap.'),
+      h('li', null, 'Hoop the fabric once. Sew the first file, move the hoop to the next position on the machine (do not unhoop the fabric), then sew the next file.'),
+      h('li', null, 'Each file begins with two tiny ', h('b', null, 'positioning tacks'), ' in opposite corners. The machine centres every file it loads; the tacks make each file exactly the same size so the sections land in the right place. The machine stops after them so you can snip the thread between the two. Do not move or resize the pattern on the machine screen.'),
+      h('li', null, 'Sew a test on scrap fabric the first time. If sections are slightly apart or overlapping, adjust “Distance between positions” under Hoop fine-tuning in the export window.')),
+    h('h4', null, 'Getting files into Artspira'),
+    h('ol', null,
+      h('li', null, 'Export and save the .pes file(s) to your phone or tablet (on a computer, send them to your phone, for example through a cloud drive or email).'),
+      h('li', null, 'In Artspira open ', h('b', null, 'My Creations'), ', tap ', h('b', null, '+'), ' and choose ', h('b', null, 'Import External Files'), '.'),
+      h('li', null, 'Pick the .pes file, then transfer it to the machine as usual. Import each split file separately and sew them in the numbered order.')),
+    h('h4', null, 'Saving'),
+    h('p', null, 'Your work is kept automatically in this browser. Use File → Save project to keep a copy as a file (it can be opened again and stays fully editable). PES files hold stitches only.'),
+    h('h4', null, 'Keyboard'),
+    h('p', null, K('V'), ' select · ', K('S'), ' stitches · ', K('A'), ' reshape · ', K('L'), ' line · ', K('F'), ' fill · ', K('D'), ' draw · ', K('R'), ' box · ', K('E'), ' oval · ', K('T'), ' text · ', K('M'), ' punch · ', K('H'), ' or hold ', K('Space'), ' move view'),
+    h('p', null, K('Ctrl', 'Z'), ' undo · ', K('Ctrl', 'Y'), ' redo · ', K('Ctrl', 'D'), ' duplicate · ', K('Ctrl', 'A'), ' select all · ', K('Ctrl', 'E'), ' export · ', K('+', '−'), ' zoom · ', K('0'), ' fit hoop · ', K('Enter'), ' finish · ', K('Esc'), ' cancel'),
+    h('p', { class: 'note' }, 'Split Stitch Studio is an independent, free tool. It is not affiliated with Brother or any other embroidery software maker. Always test a new design on scrap fabric.'),
+  ];
+}
+
+export function helpDialog() {
+  const dlg = modal({ title: 'How to use Split Stitch Studio', body: helpBody(), wide: true, foot: [h('button', { class: 'btn primary', onclick: () => dlg.close() }, 'Got it')] });
+}
+
+export function welcomeDialog() {
+  const done = () => { markWelcome(); scheduleSave(); };
+  const dlg = modal({
+    title: 'Welcome to Split Stitch Studio',
+    onClose: done,
+    body: [
+      h('p', { style: { marginTop: 0 } }, 'Draw embroidery designs, edit them stitch by stitch, and export Brother ', h('b', null, 'PES'), ' files that you can import into Artspira.'),
+      h('ul', null,
+        h('li', null, 'It is set up for the ', h('b', null, 'SA434 / EF71 multi-position hoop'), ' (100 × 172 mm) on 4" × 4" machines like the SE700. Export splits your design into one file per hoop position.'),
+        h('li', null, 'Draw with the tools on the left, or import a PES, DST or SVG file.'),
+        h('li', null, 'Pick the ', h('b', null, 'Stitches'), ' tool to move, add or delete single stitches.'),
+        h('li', null, 'Everything runs in your browser. Nothing is uploaded.')),
+      h('p', { class: 'note' }, 'The Help button (?) explains the hoop positions and the Artspira steps in detail.'),
+    ],
+    foot: [
+      h('button', { class: 'btn outline', onclick: () => { dlg.close(); loadExample(); } }, 'Open the example'),
+      h('button', { class: 'btn primary', onclick: () => dlg.close() }, 'Start with an empty hoop'),
+    ],
+  });
+}

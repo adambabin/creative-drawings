@@ -158,7 +158,9 @@ export function pointAt(pts, cum, d) {
 }
 
 // Resample a polyline into stitches roughly `step` apart. Sharp corners are always kept.
-export function resample(pts, step, closed = false, cornerDeg = 28) {
+// With `tol` > 0 stitches get shorter on curves, so the stitched line never strays more than
+// `tol` from the drawn one (but never shorter than `minStep`).
+export function resample(pts, step, closed = false, cornerDeg = 28, tol = 0, minStep = 8) {
   let src = dedupe(pts);
   if (src.length < 2) return src.map((p) => ({ x: p.x, y: p.y }));
   if (closed) src = src.concat([{ x: src[0].x, y: src[0].y }]);
@@ -180,10 +182,34 @@ export function resample(pts, step, closed = false, cornerDeg = 28) {
     const span = src.slice(corners[c - 1], corners[c] + 1);
     const cum = cumulative(span);
     const L = cum[cum.length - 1];
-    const k = Math.max(1, Math.round(L / step));
-    for (let i = 1; i <= k; i++) out.push(pointAt(span, cum, (L * i) / k));
+    if (tol > 0 && span.length > 2 && chordDeviation(span, cum, 0, L) > tol) {
+      let d = 0;
+      while (L - d > 1e-6) {
+        let s = Math.min(step, L - d);
+        while (s > minStep && chordDeviation(span, cum, d, d + s) > tol) s = Math.max(minStep, s * 0.8);
+        if (L - d - s < minStep * 0.6) s = L - d; // do not leave a tiny last stitch
+        d += s;
+        out.push(pointAt(span, cum, d));
+      }
+    } else {
+      const k = Math.max(1, Math.round(L / step));
+      for (let i = 1; i <= k; i++) out.push(pointAt(span, cum, (L * i) / k));
+    }
   }
   return out;
+}
+
+// Largest distance between a stretch of a polyline (from distance d0 to d1 along it) and its chord.
+function chordDeviation(pts, cum, d0, d1) {
+  const A = pointAt(pts, cum, d0), B = pointAt(pts, cum, d1);
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= d0) lo = mid; else hi = mid; }
+  let max = 0;
+  for (let i = lo + 1; i < pts.length && cum[i] < d1; i++) {
+    const d = distToSegment(pts[i], A, B).d;
+    if (d > max) max = d;
+  }
+  return max;
 }
 
 // Even-odd point-in-polygon across several rings.

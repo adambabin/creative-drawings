@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs';
 import { genRun, genSatin, genFill, fillRuns, joinRuns } from '../js/core/stitchgen.js';
 import { writePES, readPES, runsToCommands, commandStats, STITCH } from '../js/core/pes.js';
 import { hoopGeometry } from '../js/core/hoops.js';
-import { splitRuns, sectionRuns } from '../js/core/split.js';
+import { splitRuns, sectionRuns, tackRuns, tackFlip } from '../js/core/split.js';
 import { makeZip, crc32 } from '../js/core/zip.js';
 import { parsePathData } from '../js/core/svg.js';
 import { loadFont, layoutText, makeText, FONTS } from '../js/core/text.js';
 import { makePath, stitchPreset, designRuns, newDesign, serializeDesign, hydrateDesign, transformObject, objectBBox } from '../js/core/model.js';
-import { bboxOf, bboxInside, rotateM, pointInRingsNonZero } from '../js/core/geom.js';
+import { bboxOf, bboxInside, rotateM, pointInRingsNonZero, resample, distToSegment } from '../js/core/geom.js';
 
 const square = (cx, cy, half) => [{ x: cx - half, y: cy - half }, { x: cx + half, y: cy - half }, { x: cx + half, y: cy + half }, { x: cx - half, y: cy + half }];
 const circle = (cx, cy, r, n = 64, ccw = false) => Array.from({ length: n }, (_, i) => { const t = ((ccw ? -i : i) / n) * Math.PI * 2; return { x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) }; });
@@ -214,4 +214,64 @@ test('design model: save/load and transforms', () => {
   const runs = designRuns(d);
   assert.ok(runs.length >= 2);
   assert.ok(pointInRingsNonZero({ x: 0, y: 0 }, [square(0, 0, 100)]));
+});
+
+test('running stitches shorten on tight curves so they follow the drawn line', () => {
+  const ring = circle(0, 0, 20, 96); // a 4 mm circle
+  const st = genRun(ring, { len: 25, closed: true });
+  assert.ok(st.length >= 8, `a tiny circle needs many short stitches, got ${st.length}`);
+  for (let i = 1; i < st.length; i++) {
+    const mid = { x: (st[i].x + st[i - 1].x) / 2, y: (st[i].y + st[i - 1].y) / 2 };
+    assert.ok(Math.abs(Math.hypot(mid.x, mid.y) - 20) < 2.2, 'chord stays within 0.2 mm of the circle');
+  }
+  // straight lines keep the full stitch length
+  const line = resample([{ x: 0, y: 0 }, { x: 100, y: 0 }], 25, false, 28, 1.5);
+  assert.equal(line.length, 5);
+});
+
+test('fill travel never crosses the hole of a ring or leaves the shape', () => {
+  for (const angle of [0, 30, 45, 90, 135]) {
+    const rings = [circle(0, 0, 150, 96), circle(0, 0, 70, 64, true)];
+    const runs = fillRuns(rings, { angle, spacing: 4, len: 70, pull: 0 });
+    assert.equal(runs.length, 1, `a ring is one connected piece: no jumps (angle ${angle})`);
+    const pts = runs[0];
+    for (let i = 1; i < pts.length; i++) {
+      for (const t of [0.25, 0.5, 0.75]) {
+        const q = { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t };
+        const r = Math.hypot(q.x, q.y);
+        assert.ok(r > 66 && r < 152, `stitch ${i} strays to radius ${r.toFixed(1)} (angle ${angle})`);
+      }
+    }
+  }
+});
+
+test('split: divided parts overlap slightly at the joint', () => {
+  const line = [{ x: 0, y: -800 }, { x: 0, y: 800 }];
+  const res = splitRuns([{ color: 1, pts: genRun(line, { len: 25 }) }], fieldsOf(), { locks: false });
+  assert.equal(res.sections.length, 2);
+  const [a, b] = res.sections.map((s) => bboxOf(s.runs[0].pts));
+  const overlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  assert.ok(overlap > 5 && overlap < 20, `pieces overlap by about 1 mm, got ${overlap / 10} mm`);
+});
+
+test('split: picks the hoop positions that need the fewest hoopings', () => {
+  // flower: a head that only fits Top, leaves that only fit Bottom, and a stem crossing both
+  const stem = { color: 1, pts: genSatin([{ x: 0, y: 780 }, { x: 0, y: -280 }], { width: 30, spacing: 4 }) };
+  const head = { color: 2, pts: joinRuns(genFill([circle(0, -520, 250, 48)], { angle: 90, spacing: 6, len: 35 }), false) };
+  const leaf = { color: 3, pts: joinRuns(genFill([square(-150, 400, 180)], { angle: 60, spacing: 6, len: 35 }), false) };
+  const res = splitRuns([stem, leaf, head], fieldsOf());
+  assert.equal(res.problems.length, 0);
+  assert.deepEqual(res.sections.map((s) => s.field.id).sort(), ['bottom', 'top']);
+  allInside(res);
+});
+
+test('positioning tacks avoid the design when a corner is stitched over', () => {
+  const field = fieldsOf(10)[1];
+  const blob = { runs: [{ pts: square(field.cx - field.halfW + 30, field.cy - field.halfH + 30, 25), bb: bboxOf(square(field.cx - field.halfW + 30, field.cy - field.halfH + 30, 25)) }] };
+  assert.equal(tackFlip(field, [blob]), true, 'top-left corner is covered: use the other diagonal');
+  assert.equal(tackFlip(field, [{ runs: [{ pts: square(0, 0, 50), bb: bboxOf(square(0, 0, 50)) }] }]), false);
+  for (const flip of [false, true]) {
+    const bb = bboxOf(tackRuns(field, 1, flip).flatMap((t) => t.pts));
+    assert.deepEqual([bb.x0, bb.y0, bb.x1, bb.y1], [field.x0, field.y0, field.x1, field.y1], 'either diagonal spans the whole window');
+  }
 });

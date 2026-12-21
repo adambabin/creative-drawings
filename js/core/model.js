@@ -8,8 +8,9 @@
 // Generated objects keep `stitch` settings; `edited: true` means the stitches were changed by hand
 // and must not be regenerated behind the user's back.
 
-import { smoothPath, bboxOf, bboxUnion, applyM, mulM, IDENTITY, simplifyRing } from './geom.js';
+import { smoothPath, bboxOf, bboxUnion, applyM, mulM, IDENTITY, simplifyRing, longAxisAngle } from './geom.js';
 import { genRun, genSatin, genFill, joinRuns, DEFAULTS } from './stitchgen.js';
+import { routeChains } from './route.js';
 
 let counter = 0;
 export const uid = () => `o${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -58,6 +59,18 @@ export function regenerate(obj) {
       groups.get(s.g).push(s.pts);
     }
     for (const rings of groups.values()) for (const r of genFill(rings, st)) runs.push(r);
+  } else if (obj.kind === 'path' && subs.length > 1) {
+    // several lines in one part: lines that meet are sewn in one go, without jumps
+    for (const passes of routeChains(subs, 5)) {
+      const run = [];
+      const add = (pts) => { for (const p of pts) { const q = run[run.length - 1]; if (!q || Math.hypot(q.x - p.x, q.y - p.y) > 0.5) run.push(p); } };
+      for (const pass of passes) {
+        if (!pass.cover) add(genRun(pass.pts, { len: 25, closed: pass.closed }));
+        else if (st.type === 'satin') add(genSatin(pass.pts, { width: st.width, spacing: st.spacing, underlay: st.underlay && !pass.travelled, closed: pass.closed }));
+        else add(genRun(pass.pts, { len: st.len, repeats: st.repeats, closed: pass.closed }));
+      }
+      runs.push(run);
+    }
   } else if (st.type === 'satin') {
     for (const s of subs) runs.push(genSatin(s.pts, { width: st.width, spacing: st.spacing, underlay: st.underlay, closed: s.closed }));
   } else {
@@ -66,6 +79,13 @@ export function regenerate(obj) {
   obj.stitches = joinRuns(runs, st.locks !== false);
   obj.edited = false;
   return obj;
+}
+
+// Stitch angle for a satin fill: across the shape, at right angles to its long axis.
+export function satinAngle(obj) {
+  const rings = flatPaths(obj).filter((s) => s.pts.length >= 3).map((s) => s.pts);
+  const a = longAxisAngle(rings);
+  return a === null ? 45 : Math.round(a + 90) % 180;
 }
 
 export function objectBBox(obj) {

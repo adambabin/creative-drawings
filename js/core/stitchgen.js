@@ -171,6 +171,13 @@ export function fillRuns(rings, { angle = 45, spacing = 4, len = 35, inset = 0, 
     let g = Math.ceil((seg.a + edge - off) / len) * len + off;
     for (; g < seg.b - edge; g += len) pts.push({ x: g, y: seg.y });
     pts.push({ x: seg.b, y: seg.y });
+    if (len >= 60) {
+      // satin: no stitch longer than asked. The extra needle points wander from row to row so they do not line up.
+      for (let i = pts.length - 1; i > 0; i--) {
+        const gap = pts[i].x - pts[i - 1].x;
+        if (gap > len) pts.splice(i, 0, { x: pts[i - 1].x + gap * (0.38 + 0.24 * stagger(seg.k * 7 + i)), y: seg.y });
+      }
+    }
     return ltr ? pts : pts.reverse();
   };
   // Stitches of a whole section, plus the row end (graph node) where the needle finishes.
@@ -261,14 +268,15 @@ export function fillRuns(rings, { angle = 45, spacing = 4, len = 35, inset = 0, 
     return out;
   };
   // shortest way from one row end to another along outlines and rows (Dijkstra)
+  // (the work arrays are shared by all searches; `seen` tells which entries belong to the current one)
+  let best = null, prev = null, seen = null, search = 0;
   const route = (from, to) => {
-    if (!graph) graph = buildGraph();
+    if (!graph) { graph = buildGraph(); best = new Float64Array(graph.length); prev = new Array(graph.length).fill(null); seen = new Int32Array(graph.length); }
     const nodes = graph;
     const src = from.side ? from.seg.nb : from.seg.na, dst = to.side ? to.seg.nb : to.seg.na;
-    const best = new Float64Array(nodes.length).fill(Infinity);
-    const prev = new Array(nodes.length).fill(null);
+    const run = ++search;
     const heap = [[0, src]];
-    best[src] = 0;
+    best[src] = 0; seen[src] = run;
     const push = (item) => { let i = heap.push(item) - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
     const pop = () => {
       const top = heap[0], last = heap.pop();
@@ -287,16 +295,16 @@ export function fillRuns(rings, { angle = 45, spacing = 4, len = 35, inset = 0, 
     };
     while (heap.length) {
       const [d, id] = pop();
-      if (d > best[id]) continue;
+      if (d > best[id]) continue; // (every node on the heap has been seen in this search)
       if (id === dst) break;
       for (const e of nodes[id].adj) {
         // going along a row that is already sewn puts thread on top of it: allowed, but not liked
         const w = e.row ? (e.row.b - e.row.a) * (hideTravel && e.row.sec.done ? 1.6 : 0.9) : e.w;
         const nd = d + w;
-        if (nd < best[e.to]) { best[e.to] = nd; prev[e.to] = { id, e }; push([nd, e.to]); }
+        if (seen[e.to] !== run || nd < best[e.to]) { seen[e.to] = run; best[e.to] = nd; prev[e.to] = { id, e }; push([nd, e.to]); }
       }
     }
-    if (!Number.isFinite(best[dst])) return null;
+    if (seen[dst] !== run) return null; // cannot be reached
     const hops = [];
     for (let id = dst; id !== src; id = prev[id].id) hops.push({ to: id, e: prev[id].e, from: prev[id].id });
     hops.reverse();
@@ -317,14 +325,21 @@ export function fillRuns(rings, { angle = 45, spacing = 4, len = 35, inset = 0, 
   let cur = [];
   let pos = null, posNode = null;
   const remaining = sections.slice();
+  // the four corners of every section (top-left, top-right, bottom-left, bottom-right), worked out once:
+  // shapes traced from pictures can have thousands of sections
+  for (const s of sections) {
+    const t = s.segs[0], b = s.segs[s.segs.length - 1];
+    s.corners = [t.a, t.y, t.b, t.y, b.a, b.y, b.b, b.y];
+  }
   while (remaining.length) {
     let best = 0, bestTop = true, bestLtr = true, bestD = Infinity;
     if (pos) {
+      const px = pos.x, py = pos.y;
       for (let i = 0; i < remaining.length; i++) {
-        for (const top of [true, false]) for (const ltr of [true, false]) {
-          const c = corner(remaining[i], top, ltr);
-          const d = Math.hypot(c.x - pos.x, c.y - pos.y);
-          if (d < bestD) { bestD = d; best = i; bestTop = top; bestLtr = ltr; }
+        const c = remaining[i].corners;
+        for (let j = 0; j < 8; j += 2) {
+          const dx = c[j] - px, dy = c[j + 1] - py, d = dx * dx + dy * dy;
+          if (d < bestD) { bestD = d; best = i; bestTop = j < 4; bestLtr = (j & 2) === 0; }
         }
       }
     }

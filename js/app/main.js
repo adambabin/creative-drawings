@@ -38,7 +38,7 @@ function fileMenu(anchor) {
     { label: 'Save project', icon: 'save', run: saveProject },
     '-',
     { label: 'Import PES, DST or SVG…', icon: 'import', run: async () => importFile(await pickFile(IMPORT_TYPES)) },
-    { label: 'Add a picture to trace…', icon: 'image', run: async () => importFile(await pickFile('image/*')) },
+    { label: 'Trace a picture…', icon: 'image', run: async () => importFile(await pickFile('image/*')) },
     '-',
     { label: 'Export PES…', icon: 'export', run: exportDialog },
     '-',

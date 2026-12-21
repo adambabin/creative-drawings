@@ -35,7 +35,7 @@ export function textDialog({ x = 0, y = 0, edit = null } = {}) {
   const cv = h('canvas', { style: { width: '100%', height: '150px', background: S.fabric, borderRadius: '10px', border: '1px solid var(--line)' } });
   const info = h('p', { class: 'note' });
   const seg = h('div', { class: 'seg' });
-  const styles = [['satin', 'Satin look', 'Long glossy stitches across each letter. Best for most lettering.'], ['tatami', 'Textured fill', 'Rows of shorter stitches. Best for big, bold letters.'], ['outline', 'Outline only', 'Just the outline of each letter, sewn three times.']];
+  const styles = [['satin', 'Satin', 'Long glossy stitches across each letter. Best for most lettering.'], ['tatami', 'Fill stitch', 'Rows of shorter stitches. Best for big, bold letters.'], ['outline', 'Outline only', 'Just the outline of each letter, sewn three times.']];
   const drawSeg = () => seg.replaceChildren(...styles.map(([k, label, title]) => h('button', { class: st.style === k ? 'on' : '', title, onclick: () => { st.style = k; drawSeg(); preview(); } }, label)));
 
   async function preview() {
@@ -321,11 +321,22 @@ function helpBody() {
   return [
     h('h4', { style: { marginTop: 0 } }, 'Making a design'),
     h('ul', null,
-      h('li', null, h('b', null, 'Line, Fill, Draw, Box, Oval'), ' draw shapes that are turned into stitches straight away. Change the stitch type (line, triple line, satin, fill), density, angle and thread colour in the panel on the right.'),
+      h('li', null, h('b', null, 'Line, Fill, Draw, Box, Oval'), ' draw shapes that are turned into stitches straight away. Change the stitch type, density, angle and thread colour in the panel on the right.'),
       h('li', null, h('b', null, 'Text'), ' adds lettering in seven fonts.'),
-      h('li', null, h('b', null, 'File → Import'), ' opens PES and DST embroidery files, SVG artwork (turned into shapes), or a photo to trace over.'),
+      h('li', null, h('b', null, 'File → Import'), ' opens PES and DST embroidery files and SVG artwork (turned into shapes).'),
       h('li', null, 'Parts are sewn in the order of the ', h('b', null, 'Sew order'), ' list. Use the arrows there to change it.'),
       h('li', null, h('b', null, 'Preview'), ' plays the stitch-out so you can watch how it will sew.')),
+    h('h4', null, 'Tracing a picture'),
+    h('ul', null,
+      h('li', null, h('b', null, 'File → Trace a picture'), ' turns a PNG or JPEG into stitches. Thin strokes become stitched lines, solid areas become filled shapes, and every colour gets the closest thread. Simple pictures work best: clip art, logos and line drawings.'),
+      h('li', null, 'In the trace window, choose how many thread colours to use, tap a colour to leave it out, set the size, and pick the stitches: fill stitch or satin for shapes; line, triple or satin for lines. ', h('b', null, 'Outlines'), ' traces only the edges, ', h('b', null, 'Filled shapes'), ' fills everything.'),
+      h('li', null, 'Every traced piece is a normal part afterwards: tap it to change its stitch type or colour, reshape it, or edit single stitches. To change several at once, drag a box around them (or Shift-click) with the Select tool.'),
+      h('li', null, h('b', null, 'Trace by hand instead'), ' only shows the picture under the hoop so you can draw over it yourself.')),
+    h('h4', null, 'Fill stitch or satin?'),
+    h('ul', null,
+      h('li', null, h('b', null, 'Fill stitch'), ' covers a shape with rows of short stitches. It lies flat and holds up on areas of any size. Use it for anything wider than about 7 mm.'),
+      h('li', null, h('b', null, 'Satin'), ' sews long stitches from one edge of the shape to the other, which gives a raised, glossy look. It is best for narrow shapes, letters and borders. On wider shapes the stitches are split so that none is longer than the “Longest stitch” setting; “Across the shape” turns them to run over the narrow side.'),
+      h('li', null, 'Pick either one under ', h('b', null, 'Fill with'), ' in the panel. ', h('b', null, 'Or outline'), ' sews only the edge of the shape: as a single line, a bolder triple line, or a satin border.')),
     h('h4', null, 'Editing individual stitches'),
     h('ul', null,
       h('li', null, 'Select a part and choose the ', h('b', null, 'Stitches'), ' tool (or double-click the part). Every needle point becomes a dot.'),
@@ -367,7 +378,7 @@ export function welcomeDialog() {
       h('p', { style: { marginTop: 0 } }, 'Draw embroidery designs, edit them stitch by stitch, and export Brother ', h('b', null, 'PES'), ' files that you can import into Artspira.'),
       h('ul', null,
         h('li', null, 'It is set up for the ', h('b', null, 'SA434 / EF71 multi-position hoop'), ' (100 × 172 mm) on 4" × 4" machines like the SE700. Export splits your design into one file per hoop position.'),
-        h('li', null, 'Draw with the tools on the left, or import a PES, DST or SVG file.'),
+        h('li', null, 'Draw with the tools on the left, import a PES, DST or SVG file, or let ', h('b', null, 'File → Trace a picture'), ' turn a PNG into stitches.'),
         h('li', null, 'Pick the ', h('b', null, 'Stitches'), ' tool to move, add or delete single stitches.'),
         h('li', null, 'Everything runs in your browser. Nothing is uploaded.')),
       h('p', { class: 'note' }, 'The Help button (?) explains the hoop positions and the Artspira steps in detail.'),

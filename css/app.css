@@ -254,6 +254,17 @@ kbd { background: #f1ede6; border: 1px solid var(--line); border-bottom-width: 2
 details.adv { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 details.adv summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 
+/* trace dialog */
+.trace-stage { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.trace-preview { display: block; width: 100%; height: min(300px, 36dvh); }
+.trace-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.55); font-weight: 600; color: var(--accent-dark); }
+.trace-view { display: flex; justify-content: center; margin: 8px 0 2px; }
+.trace-view .seg { width: 200px; }
+.trace-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+.trace-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); cursor: pointer; font-size: 12.5px; }
+.trace-chip.off { opacity: 0.45; text-decoration: line-through; }
+.type-hint { font-size: 12px; color: var(--muted); line-height: 1.4; margin: -2px 0 6px; }
+
 #toasts { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { background: rgba(32, 36, 44, 0.94); color: #fff; padding: 9px 16px; border-radius: 10px; font-size: 13.5px; box-shadow: var(--shadow); max-width: min(92vw, 520px); text-align: center; animation: pop 0.18s ease-out; }
 .toast.bad { background: #a5281b; }

@@ -11,15 +11,20 @@ Nothing is uploaded anywhere: designs stay in the browser (autosaved) and in the
 ## What it does
 
 - **Draw**: lines, filled shapes, freehand, boxes, ovals and lettering (7 bundled fonts). Shapes
-  become stitches immediately: running stitch, triple stitch, satin columns, and tatami or
-  satin-look fills with underlay, pull compensation and tie-in / tie-off stitches.
+  become stitches immediately. Shapes are filled with a **fill stitch** (rows of short stitches)
+  or **satin** (long glossy stitches from edge to edge), or outlined with a running stitch, a
+  triple stitch or a satin column, with underlay, pull compensation and tie-in / tie-off stitches.
+- **Trace a picture**: a PNG or JPEG is turned into stitched parts automatically. Thin strokes
+  become centre-line stitching that is sewn without jumps where lines meet, solid areas become
+  filled shapes, and each colour is matched to the closest thread. Choose the number of colours,
+  the size, and fill stitch or satin; every traced part stays editable.
 - **Edit individual stitches**: pick the *Stitches* tool to drag needle points, select several, add,
   delete, nudge by 0.1 mm, turn a stitch into a jump, split a part in two, or "punch" stitches one
   click at a time.
 - **Reshape**: move, add and remove outline points; resize, rotate, flip; change thread colours
   (Brother 64-colour palette) and the sewing order.
-- **Import**: PES and DST stitch files, SVG artwork (converted to stitched shapes), or a picture to
-  trace over.
+- **Import**: PES and DST stitch files, and SVG artwork (converted to stitched shapes). A picture
+  can also be shown under the hoop to draw over by hand.
 - **Preview**: a stitch-out player shows the design sewing in order.
 - **Export PES**: for the standard 4" × 4" hoop, or split for the multi-position hoop.
 
@@ -70,8 +75,8 @@ npm run serve     # http://localhost:8080
 npm test          # unit tests (Node 20+)
 ```
 
-- `js/core/` holds the embroidery engine (stitch generation, PES/DST formats, hoop splitting); it
-  has no browser dependencies apart from SVG import.
+- `js/core/` holds the embroidery engine (stitch generation, picture tracing, PES/DST formats, hoop
+  splitting); it has no browser dependencies apart from SVG import.
 - `js/app/` holds the editor (canvas, tools, panels, dialogs).
 - `tests/tools/` cross-checks the PES writer against
   [pyembroidery](https://github.com/EmbroidePy/pyembroidery): for random designs the files are

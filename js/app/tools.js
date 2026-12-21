@@ -29,6 +29,9 @@ let pinch = null;
 let spaceDown = false;
 let warnedEdit = null;
 const ptrs = new Map();
+const tapStart = new Map();
+let lastTap = null;
+let synthDbl = 0;
 let textDialog = () => {};
 export const setTextDialog = (fn) => { textDialog = fn; };
 
@@ -203,7 +206,8 @@ export function initTools(c) {
   c.addEventListener('pointermove', onMove);
   c.addEventListener('pointerup', onUp);
   c.addEventListener('pointercancel', onUp);
-  c.addEventListener('dblclick', onDbl);
+  // touch screens do not reliably send dblclick: double taps are detected in onUp instead
+  c.addEventListener('dblclick', (e) => { if (performance.now() - synthDbl > 700) onDbl(e); });
   c.addEventListener('wheel', onWheel, { passive: false });
   c.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('keydown', (e) => { if (e.code === 'Space' && !isTyping(e)) { spaceDown = true; canvas.style.cursor = 'grab'; if (e.target === document.body || e.target === canvas) e.preventDefault(); } });
@@ -233,6 +237,7 @@ function onDown(e) {
   try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   const sp = local(e);
   ptrs.set(e.pointerId, sp);
+  tapStart.set(e.pointerId, { t: performance.now(), sp });
   if (ptrs.size === 2) {
     abortDrag();
     const [a, b] = [...ptrs.values()];
@@ -354,6 +359,21 @@ function onMove(e) {
 }
 
 function onUp(e) {
+  // double-tap detection for fingers and pens
+  let dbl = false;
+  const st = tapStart.get(e.pointerId);
+  tapStart.delete(e.pointerId);
+  if (e.type === 'pointerup' && e.pointerType !== 'mouse' && st && !pinch) {
+    const now = performance.now(), sp = local(e);
+    const quick = now - st.t < 320 && Math.hypot(sp.x - st.sp.x, sp.y - st.sp.y) < 10;
+    if (quick && lastTap && now - lastTap.t < 420 && Math.hypot(sp.x - lastTap.sp.x, sp.y - lastTap.sp.y) < 30) { dbl = true; lastTap = null; }
+    else lastTap = quick ? { t: now, sp } : null;
+  }
+  finishDrag(e);
+  if (dbl) { synthDbl = performance.now(); onDbl(e); }
+}
+
+function finishDrag(e) {
   const had = ptrs.has(e.pointerId);
   ptrs.delete(e.pointerId);
   if (pinch) { if (ptrs.size < 2) pinch = null; return; }
@@ -465,6 +485,8 @@ function onDbl(e) {
     }
   } else if (S.tool === 'select' && o && o.kind === 'text') {
     textDialog({ edit: o });
+  } else if (S.tool === 'select' && o && hitObject(w) === o) {
+    setTool('stitch'); // double-click a part to edit its stitches
   } else if (S.tool === 'manual') {
     finishManual();
     updateFloating();

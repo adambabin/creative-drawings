@@ -297,13 +297,13 @@ export function exampleDesign() {
   d.name = 'Tulip';
   const P = (list) => list.map(([x, y]) => ({ x: x * 10, y: y * 10 }));
   const add = (name, color, stitch, pts, closed, smooth = true) => d.objects.push(makePath({ name, color, stitch, smooth, paths: [{ pts: P(pts), closed }] }));
-  add('Stem', 19, { ...stitchPreset('satin'), width: 32 }, [[0, 78], [1.5, 40], [-1, 5], [0, -28]], false);
-  add('Left leaf', 19, { ...stitchPreset('fill'), angle: 60 }, [[-1, 62], [-14, 44], [-25, 18], [-28, -2], [-16, 14], [-4, 38]], true);
-  add('Right leaf', 49, { ...stitchPreset('fill'), angle: 120 }, [[1, 50], [12, 34], [22, 10], [24, -8], [13, 6], [3, 28]], true);
+  add('Stem', 54, { ...stitchPreset('satin'), width: 32 }, [[0, 78], [1.5, 40], [-1, 5], [0, -28]], false);
+  add('Left leaf', 56, { ...stitchPreset('fill'), angle: 60 }, [[-1, 62], [-14, 44], [-25, 18], [-28, -2], [-16, 14], [-4, 38]], true);
+  add('Right leaf', 37, { ...stitchPreset('fill'), angle: 120 }, [[1, 50], [12, 34], [22, 10], [24, -8], [13, 6], [3, 28]], true);
   add('Petal left', 5, { ...stitchPreset('fill'), angle: 80 }, [[-2, -26], [-16, -34], [-22, -52], [-18, -72], [-9, -58], [-3, -44]], true);
   add('Petal right', 5, { ...stitchPreset('fill'), angle: 100 }, [[2, -26], [16, -34], [22, -52], [18, -72], [9, -58], [3, -44]], true);
-  add('Petal middle', 7, { ...stitchPreset('fill'), angle: 90 }, [[0, -24], [-10, -40], [-9, -60], [0, -78], [9, -60], [10, -40]], true);
-  add('Petal outline', 20, stitchPreset('bean'), [[-18, -72], [-9, -58], [0, -78], [9, -58], [18, -72]], false);
+  add('Petal middle', 25, { ...stitchPreset('fill'), angle: 90 }, [[0, -24], [-10, -40], [-9, -60], [0, -78], [9, -60], [10, -40]], true);
+  add('Petal outline', 51, stitchPreset('bean'), [[-18, -72], [-9, -58], [0, -78], [9, -58], [18, -72]], false);
   return d;
 }
 

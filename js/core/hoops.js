@@ -34,15 +34,26 @@ export const HOOPS = [
 
 export const getHoop = (id) => HOOPS.find((h) => h.id === id) || HOOPS[0];
 
+// A long hoop can be shown lying on its side (landscape), for designs that are wider than tall.
+// The design is then drawn the way it will be looked at, and turned a quarter turn when it is
+// exported, because on the machine the hoop is always upright. Seen on screen, the hoop is turned
+// clockwise: its top end points to the right.
+export const canTurn = (hoopId) => getHoop(hoopId).multi;
+// design coordinates of a turned hoop -> coordinates of the hoop as it sits on the machine, and back
+export const toHoop = (p) => ({ ...p, x: p.y, y: -p.x });
+export const fromHoop = (p) => ({ ...p, x: -p.y, y: p.x });
+
 // Resolve a hoop into absolute rectangles.
 //  spacing: distance between neighbouring positions (0.1 mm), defaults to the hoop's own value
 //  margin:  safety margin kept free inside every 100 x 100 window (0.1 mm)
-export function hoopGeometry(hoopId, { spacing, margin = 10 } = {}) {
+//  turned:  the hoop lies on its side (see above); the positions then run from right to left
+export function hoopGeometry(hoopId, { spacing, margin = 10, turned = false } = {}) {
   const hoop = getHoop(hoopId);
   const sp = hoop.multi ? (spacing ?? hoop.spacing) : 0;
-  const hw = hoop.fieldW / 2, hh = hoop.fieldH / 2;
+  turned = !!turned && hoop.multi;
+  const hw = (turned ? hoop.fieldH : hoop.fieldW) / 2, hh = (turned ? hoop.fieldW : hoop.fieldH) / 2;
   const fields = hoop.positions.map((p, index) => {
-    const cx = 0, cy = p.step * sp;
+    const cx = turned && p.step ? -p.step * sp : 0, cy = turned ? 0 : p.step * sp;
     return {
       index, id: p.id, label: p.label, cx, cy,
       // full machine window
@@ -52,10 +63,13 @@ export function hoopGeometry(hoopId, { spacing, margin = 10 } = {}) {
       halfW: hw - margin, halfH: hh - margin,
     };
   });
-  const first = fields[0], last = fields[fields.length - 1];
+  const span = (x0, y0, x1, y1) => ({
+    x0: Math.min(...fields.map((f) => f[x0])), y0: Math.min(...fields.map((f) => f[y0])),
+    x1: Math.max(...fields.map((f) => f[x1])), y1: Math.max(...fields.map((f) => f[y1])),
+  });
   return {
-    hoop, fields, margin, spacing: sp,
-    outer: { x0: first.fx0, y0: first.fy0, x1: last.fx1, y1: last.fy1 },
-    area: { x0: first.x0, y0: first.y0, x1: last.x1, y1: last.y1 },
+    hoop, fields, margin, spacing: sp, turned,
+    outer: span('fx0', 'fy0', 'fx1', 'fy1'),
+    area: span('x0', 'y0', 'x1', 'y1'),
   };
 }

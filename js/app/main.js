@@ -2,14 +2,15 @@
 
 import { S, onRefresh, refresh, checkpoint, undo, redo, canUndo, canRedo, setDesign, loadSaved, saveNow, scheduleSave, hasSeenWelcome, setSelection } from './store.js';
 import { h, icon, popover, closePopover, toast, mm } from './dom.js';
-import { initView, resize, draw, fitView, zoomAt, viewSize, geom, outOfHoop } from './render.js';
+import { initView, resize, resized, draw, fitView, isFitted, zoomAt, viewSize, geom, outOfHoop } from './render.js';
 import * as T from './tools.js';
-import { renderSide, setOpenText } from './panels.js';
+import { renderSide, setOpenText, turnHoop } from './panels.js';
 import { textDialog, exportDialog, helpDialog, welcomeDialog, loadExample } from './dialogs.js';
 import { pickFile, importFile, saveProject, initDrop } from './io.js';
-import { newDesign, designStats, designRuns } from '../core/model.js';
+import { machineRuns } from './exporting.js';
+import { newDesign, designStats } from '../core/model.js';
 import { splitRuns } from '../core/split.js';
-import { HOOPS } from '../core/hoops.js';
+import { HOOPS, canTurn } from '../core/hoops.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
@@ -26,6 +27,7 @@ function newDesignCmd() {
   if (S.design.objects.length && !window.confirm('Start a new design? The current one will be cleared (save it first if you want to keep it).')) return;
   const d = newDesign();
   d.hoop = S.design.hoop;
+  d.turn = S.design.turn;
   setDesign(d);
   fitView();
   refresh();
@@ -55,6 +57,7 @@ function viewMenu(anchor) {
     toggle('jumps', 'Show jumps between parts'),
     toggle('backdrop', 'Tracing picture'),
     '-',
+    ...(canTurn(S.design.hoop) ? [{ label: S.design.turn ? 'Stand the hoop upright (portrait)' : 'Lay the hoop on its side (landscape)', icon: 'rotate', run: () => turnHoop(!S.design.turn) }] : []),
     { label: 'Fit hoop to screen', icon: 'fit', run: () => { fitView(); refresh(); } },
     { label: 'Zoom in', icon: 'plus', run: () => zoomBy(1.4) },
     { label: 'Zoom out', icon: 'minus', run: () => zoomBy(1 / 1.4) },
@@ -131,8 +134,7 @@ function buildStatus() {
 function computeSplit() {
   splitInfo = null;
   try {
-    const g = geom();
-    const runs = designRuns(S.design);
+    const { g, runs } = machineRuns(S.design); // split the way the machine sees it, whichever way the hoop is drawn
     if (runs.length && g.hoop.multi) {
       const res = splitRuns(runs, g.fields, {});
       splitInfo = { n: res.sections.length, problems: res.problems.length, route: res.sections.map((s) => s.field.label).join(' → ') };
@@ -181,8 +183,15 @@ function showHint(text) {
   hintTimer = setTimeout(() => { el2.style.opacity = '0'; }, 7000);
 }
 
-function doUndo() { if (!undo()) toast('Nothing to undo.'); T.updateFloating(); }
-function doRedo() { if (!redo()) toast('Nothing to redo.'); T.updateFloating(); }
+// Undo and redo can bring back another hoop, or the hoop the other way round: show all of it again.
+function stepHistory(step, none) {
+  const before = `${S.design.hoop}/${!!S.design.turn}`;
+  if (!step()) toast(none);
+  else if (before !== `${S.design.hoop}/${!!S.design.turn}`) { fitView(); refresh(); }
+  T.updateFloating();
+}
+function doUndo() { stepHistory(undo, 'Nothing to undo.'); }
+function doRedo() { stepHistory(redo, 'Nothing to redo.'); }
 
 // ---------------------------------------------------------------- stitch-out preview (simulator)
 let simRaf = 0;
@@ -301,13 +310,23 @@ function boot() {
   initDrop();
   loadSaved();
 
+  // one tap back to the whole hoop, shown whenever the view has been zoomed or moved
+  el.fit = h('button', { id: 'fit-btn', class: 'btn icon', hidden: true, title: 'Fit hoop to screen  (0)', 'aria-label': 'Fit hoop to screen', onclick: () => { fitView(); refresh(); } }, icon('fit'));
+  $('stage').append(el.fit);
+
   onRefresh((p) => {
     if (p.canvas) draw();
     if (p.panels) { renderSide(); updateChrome(); }
     else el.stZoom.textContent = `${Math.round(S.view.zoom * 100 / 0.378)}%`;
+    el.fit.hidden = isFitted() || !!S.sim;
   });
 
-  new ResizeObserver(() => { resize(); draw(); }).observe($('stage'));
+  // keep the hoop in view when the screen changes: a turned phone or tablet, a resized window, or a
+  // home-screen web app that reports its real size only after it has started
+  const onResize = () => { if (resized()) { draw(); updateStatus(); el.fit.hidden = isFitted() || !!S.sim; } };
+  new ResizeObserver(onResize).observe($('stage'));
+  for (const ev of ['resize', 'orientationchange', 'pageshow']) window.addEventListener(ev, () => setTimeout(onResize, 60));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
   window.addEventListener('keydown', onKey);
   window.addEventListener('beforeunload', saveNow);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });

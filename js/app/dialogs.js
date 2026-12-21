@@ -153,7 +153,10 @@ function printGuide(design, plan, opts) {
       h('ol', null, threadList(f).map((t) => h('li', null, t))))));
   const intro = plan.multi ? h('ul', null,
     h('li', null, 'Hoop the fabric once, with stabiliser, and leave it in the hoop until every file is sewn. Between files only the hoop moves to another position on the machine.'),
-    h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle, with the hoop seen as on screen. Top is the end farthest from you.'),
+    plan.turned
+      ? [h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle. Top is the end farthest from you (on screen it was the right-hand end of the hoop).'),
+        h('li', null, 'The design was made with the hoop on its side, so the files are turned a quarter turn to match the machine: the left side of your design is at the Bottom end of the hoop. The pictures show the hoop upright, as it sits on the machine.')]
+      : h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle, with the hoop seen as on screen. Top is the end farthest from you.'),
     h('li', null, 'Do not move, rotate or resize the pattern on the machine screen.'),
     opts.tacks
       ? h('li', null, 'Each file starts with two tiny positioning tacks in opposite corners. The machine stops after them: snip the thread between the two tacks and press start again. Pick the tacks out at the end.')
@@ -195,6 +198,8 @@ export function exportDialog() {
       return;
     }
     const g = plan.g;
+    const size = [g.area.x1 - g.area.x0, g.area.y1 - g.area.y0].map((v) => mm(v, 0));
+    if (plan.turned) size.reverse(); // say it the way the hoop is drawn
     const out = [];
     const ok = !plan.empty && !plan.problems.length && !plan.tooBig && plan.files.length > 0;
 
@@ -204,7 +209,7 @@ export function exportDialog() {
       const n = new Set(plan.problems.map((p) => p.src)).size;
       out.push(h('div', { class: 'callout bad' },
         h('b', null, `${n} part${n === 1 ? '' : 's'} of the design ${n === 1 ? 'reaches' : 'reach'} outside the area this hoop can sew `),
-        `(${mm(g.area.x1 - g.area.x0, 0)} × ${mm(g.area.y1 - g.area.y0, 0)} mm). ${n === 1 ? 'It is' : 'They are'} outlined in red on the hoop. Move or shrink ${n === 1 ? 'it' : 'them'}, then export again. `,
+        `(${size[0]} × ${size[1]} mm). ${n === 1 ? 'It is' : 'They are'} outlined in red on the hoop. Move or shrink ${n === 1 ? 'it' : 'them'}, then export again. `,
         h('div', { style: { marginTop: '8px' } }, h('button', { class: 'btn outline small', onclick: showProblems }, 'Show me'))));
     } else if (plan.tooBig) {
       out.push(h('div', { class: 'callout bad' },
@@ -225,6 +230,7 @@ export function exportDialog() {
             ? h('span', null, h('b', null, `Everything fits in one hoop position (${route}). `), 'One file, no hoop moves.')
             : h('span', null, h('b', null, `${n} files, sewn in this order: ${route}. `), 'Hoop the fabric once; between files only the hoop moves on the machine.'),
           plan.cutCount ? h('div', { style: { marginTop: '4px' } }, `${plan.cutCount} long part${plan.cutCount === 1 ? ' is' : 's are'} divided between two positions. The pieces meet where the positions overlap.`) : null,
+          plan.turned ? h('div', { style: { marginTop: '4px' } }, 'You drew this with the hoop on its side, so the files are turned a quarter turn to match the machine. The pictures below show the hoop upright, as it sits on the machine: the left side of your design is at the bottom.') : null,
           plan.forcedOrder ? h('div', { style: { marginTop: '4px' } }, 'This design has a great many separate pieces, so it is exported in its exact sewing order.') : null));
       }
 
@@ -348,6 +354,7 @@ function helpBody() {
     h('ul', null,
       h('li', null, 'The hoop is 100 × 172 mm, but the machine sews 100 × 100 mm at a time. The hoop clips on in three positions: ', h('span', { class: 'pos-tag top' }, 'Top'), ' ', h('span', { class: 'pos-tag middle' }, 'Middle'), ' ', h('span', { class: 'pos-tag bottom' }, 'Bottom'), ', shown by the brackets next to the hoop.'),
       h('li', null, h('b', null, 'Export PES'), ' splits the design into one file per position and tells you the order. Parts too tall for one position are divided where two positions overlap.'),
+      h('li', null, h('b', null, 'Portrait or landscape: '), 'for a design that is wider than it is tall, set ', h('b', null, 'Hoop view'), ' to Landscape in the Design panel (or View → Lay the hoop on its side). The hoop is then drawn lying down, with its Top end on the right, and you draw the design the right way up. Export turns the files a quarter turn to match the machine, so the left side of your design ends up at the Bottom end of the hoop.'),
       h('li', null, 'Hoop the fabric once. Sew the first file, move the hoop to the next position on the machine (do not unhoop the fabric), then sew the next file.'),
       h('li', null, 'Each file begins with two tiny ', h('b', null, 'positioning tacks'), ' in opposite corners. The machine centres every file it loads; the tacks make each file exactly the same size so the sections land in the right place. The machine stops after them so you can snip the thread between the two. Do not move or resize the pattern on the machine screen.'),
       h('li', null, 'Sew a test on scrap fabric the first time. If sections are slightly apart or overlapping, adjust “Distance between positions” under Hoop fine-tuning in the export window.')),

@@ -16,7 +16,7 @@ let counter = 0;
 export const uid = () => `o${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
 export function newDesign() {
-  return { version: 1, name: 'My design', hoop: 'sa434', spacing: 360, margin: 10, objects: [], backdrop: null };
+  return { version: 1, name: 'My design', hoop: 'sa434', turn: false, spacing: 360, margin: 10, objects: [], backdrop: null };
 }
 
 export function makePath({ paths, smooth = false, stitch, color = 20, name = 'Shape' }) {
@@ -194,7 +194,7 @@ export function serializeDesign(design) {
   return {
     app: 'split-stitch-studio',
     version: 1,
-    name: design.name, hoop: design.hoop, spacing: design.spacing, margin: design.margin,
+    name: design.name, hoop: design.hoop, turn: !!design.turn, spacing: design.spacing, margin: design.margin,
     backdrop: design.backdrop || null,
     objects: design.objects.map((o) => {
       const c = { ...o };
@@ -210,6 +210,7 @@ export function hydrateDesign(data) {
   const d = newDesign();
   d.name = data.name || d.name;
   d.hoop = data.hoop || d.hoop;
+  d.turn = !!data.turn;
   d.spacing = Number.isFinite(data.spacing) ? data.spacing : d.spacing;
   d.margin = Number.isFinite(data.margin) ? data.margin : d.margin;
   d.backdrop = data.backdrop || null;

@@ -75,11 +75,14 @@ export function icon(name) {
   return span.firstChild;
 }
 
-export function toast(msg, kind = '') {
+// A short message at the bottom of the screen. `action` ({ label, run }) adds a button and keeps it up longer.
+export function toast(msg, kind = '', action = null) {
   const root = document.getElementById('toasts');
-  const el = h('div', { class: `toast ${kind}` }, msg);
+  const el = h('div', { class: `toast ${kind} ${action ? 'has-action' : ''}` }, h('span', null, msg));
+  const close = () => { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); };
+  if (action) el.append(h('button', { onclick: () => { el.remove(); action.run(); } }, action.label));
   root.append(el);
-  setTimeout(() => { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); }, kind === 'bad' ? 5200 : 2800);
+  setTimeout(close, action ? 9000 : kind === 'bad' ? 5200 : 2800);
 }
 
 // ---------------------------------------------------------------- popover

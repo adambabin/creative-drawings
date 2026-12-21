@@ -6,8 +6,8 @@ import { THREADS, threadHex, threadName } from '../core/threads.js';
 import { DEFAULTS } from '../core/stitchgen.js';
 import { regenerate, transformObject, objectBBox, cloneObject, textToPath, objectRuns, makeStitches, designStats, satinAngle } from '../core/model.js';
 import { translateM, scaleM, rotateM } from '../core/geom.js';
-import { HOOPS } from '../core/hoops.js';
-import { geom, fitView } from './render.js';
+import { HOOPS, canTurn } from '../core/hoops.js';
+import { geom, fitView, outOfHoop } from './render.js';
 import * as T from './tools.js';
 import { traceDialog } from './tracing.js';
 
@@ -122,6 +122,35 @@ function stitchEditor(st, apply, begin, rerender, opts = {}) {
 
 const btn = (label, onclick, opts = {}) =>
   h('button', { class: `btn outline small ${opts.cls || ''}`, onclick, title: opts.title || null, disabled: opts.disabled || null }, opts.icon ? icon(opts.icon) : null, label);
+
+// ---------------------------------------------------------------- hoop direction
+// Lay the multi-position hoop on its side (landscape) or stand it up again (portrait). The drawing stays the way it
+// looks on screen and the hoop turns around it; the export turns the stitches back to how the machine holds the hoop.
+export function turnHoop(turned) {
+  const d = S.design;
+  turned = !!turned;
+  if (!canTurn(d.hoop) || !!d.turn === turned) return;
+  const before = outOfHoop().length;
+  checkpoint();
+  d.turn = turned;
+  fitView();
+  refresh();
+  const out = outOfHoop().length;
+  if (out > before) {
+    toast(`The hoop is now ${turned ? 'on its side' : 'upright'}, and ${out === 1 ? '1 part does' : `${out} parts do`} not fit it this way.`, '',
+      { label: 'Turn the design too', run: () => turnDesign(turned ? 1 : -1) });
+  } else {
+    toast(turned ? 'Hoop on its side. Draw the design the way you want to read it.' : 'Hoop upright.');
+  }
+}
+
+// Turn everything a quarter turn about the hoop centre (1 = clockwise, the way the hoop turns when it is laid down).
+function turnDesign(dir) {
+  checkpoint();
+  const m = rotateM((dir * Math.PI) / 2);
+  for (const o of S.design.objects) transformObject(o, m);
+  refresh();
+}
 
 // ---------------------------------------------------------------- panels
 function toolPanel() {
@@ -328,10 +357,15 @@ function designPanel() {
   const fabric = h('input', { type: 'color', value: S.fabric, style: { width: '44px', height: '28px', padding: 0, border: '1px solid var(--line)', borderRadius: '6px' } });
   fabric.addEventListener('input', () => { S.fabric = fabric.value; scheduleSave(); refresh({ panels: false }); });
   const bd = d.backdrop;
+  const turnSeg = canTurn(d.hoop) ? h('div', { class: 'seg' },
+    [[false, 'Portrait', 'The hoop stands upright, the way it sits on the machine'], [true, 'Landscape', 'The hoop lies on its side, for designs that are wider than they are tall']].map(([v, label, title]) =>
+      h('button', { class: !!d.turn === v ? 'on' : '', title, onclick: () => turnHoop(v) }, label))) : null;
   return [
     h('div', { class: 'panel' }, h('h3', null, 'Design'),
       h('div', { class: 'row' }, h('label', null, 'Name'), name),
       h('div', { class: 'row' }, h('label', null, 'Hoop'), h('div', { class: 'grow' }, hoop)),
+      turnSeg ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Hoop view'), h('div', { class: 'grow' }, turnSeg)) : null,
+      g.turned ? h('p', { class: 'type-hint' }, 'The hoop is lying on its side: its top end is on the right. Draw your design the right way up; the PES files are turned to match the machine when you export.') : null,
       h('dl', { class: 'kv', style: { marginTop: '10px' } },
         h('dt', null, 'Stitch area'), h('dd', null, `${mm(g.area.x1 - g.area.x0, 0)} × ${mm(g.area.y1 - g.area.y0, 0)} mm`),
         h('dt', null, 'Design size'), h('dd', null, st.bbox ? `${mm(st.width)} × ${mm(st.height)} mm` : '—'),

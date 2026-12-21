@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { genRun, genSatin, genFill, fillRuns, joinRuns } from '../js/core/stitchgen.js';
 import { writePES, readPES, runsToCommands, commandStats, STITCH } from '../js/core/pes.js';
-import { hoopGeometry } from '../js/core/hoops.js';
+import { hoopGeometry, toHoop, fromHoop, canTurn } from '../js/core/hoops.js';
+import { planExport, guideText } from '../js/app/exporting.js';
 import { splitRuns, sectionRuns, tackRuns, tackFlip } from '../js/core/split.js';
 import { makeZip, crc32 } from '../js/core/zip.js';
 import { parsePathData } from '../js/core/svg.js';
@@ -274,4 +275,61 @@ test('positioning tacks avoid the design when a corner is stitched over', () => 
     const bb = bboxOf(tackRuns(field, 1, flip).flatMap((t) => t.pts));
     assert.deepEqual([bb.x0, bb.y0, bb.x1, bb.y1], [field.x0, field.y0, field.x1, field.y1], 'either diagonal spans the whole window');
   }
+});
+
+test('landscape hoop: drawn lying on its side, exported the way the machine holds it', () => {
+  const up = hoopGeometry('sa434'), side = hoopGeometry('sa434', { turned: true });
+  assert.equal(side.turned, true);
+  assert.equal(side.area.x1 - side.area.x0, up.area.y1 - up.area.y0);
+  assert.equal(side.area.y1 - side.area.y0, up.area.x1 - up.area.x0);
+  // a quarter turn clockwise: the top end of the hoop is on the right
+  const at = (id) => side.fields.find((f) => f.id === id);
+  assert.ok(at('top').cx > 0 && at('bottom').cx < 0 && at('middle').cx === 0 && at('top').cy === 0);
+  for (const f of side.fields) {
+    const u = up.fields[f.index];
+    const a = toHoop({ x: f.x0, y: f.y0 }), b = toHoop({ x: f.x1, y: f.y1 });
+    assert.deepEqual([Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)], [u.x0, u.y0, u.x1, u.y1], `${f.id} window`);
+  }
+  assert.deepEqual(fromHoop(toHoop({ x: 12, y: -34 })), { x: 12, y: -34 });
+  const q = { x: 12, y: -34 }, m = rotateM(Math.PI / 2);
+  assert.deepEqual({ x: Math.round(m[0] * q.x + m[2] * q.y + m[4]), y: Math.round(m[1] * q.x + m[3] * q.y + m[5]) }, fromHoop(q), 'turning the design follows the hoop');
+  assert.equal(canTurn('sa434'), true);
+  assert.equal(canTurn('4x4'), false);
+  assert.equal(hoopGeometry('4x4', { turned: true }).turned, false);
+
+  // 160 mm wide: too wide for the upright hoop, fine once the hoop lies on its side
+  const d = newDesign();
+  d.objects.push(makePath({ color: 5, stitch: stitchPreset('fill'), paths: [{ pts: [{ x: -800, y: -300 }, { x: 800, y: -300 }, { x: 800, y: 300 }, { x: -800, y: 300 }], closed: true }] }));
+  d.objects.push(makePath({ color: 20, stitch: stitchPreset('run'), paths: [{ pts: [{ x: -780, y: -420 }, { x: -600, y: -420 }], closed: false }] })); // a mark at the top left
+  assert.ok(planExport(d).problems.length > 0, 'does not fit upright');
+  d.turn = true;
+  const plan = planExport(d);
+  assert.equal(plan.turned, true);
+  assert.equal(plan.problems.length, 0);
+  assert.ok(plan.files.length >= 2, 'still split over hoop positions');
+  for (const f of plan.files) {
+    const bb = bboxOf(f.runs.flatMap((r) => r.pts));
+    assert.ok(bboxInside(bb, f.field, 0.05), `${f.field.id} file stays inside its window`);
+    assert.ok(bb.x1 - bb.x0 <= 1000 && bb.y1 - bb.y0 <= 1000);
+  }
+  // the left side of the drawing is at the bottom end of the hoop, its top points left
+  const mark = plan.files.flatMap((f) => f.runs.filter((r) => r.color === 20).map((r) => ({ f, r })));
+  assert.ok(mark.length >= 1);
+  for (const { f, r } of mark) {
+    assert.equal(f.field.id, 'bottom');
+    assert.ok(r.pts.every((p) => p.x < -400 && p.y > 550), 'mark is at the bottom left on the machine');
+  }
+  assert.match(guideText(d, plan, { tacks: true }), /hoop on its side/);
+  // saved with the design; turning the drawing itself gives the same thing in the upright hoop
+  assert.equal(hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(d)))).turn, true);
+  assert.equal(hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(newDesign())))).turn, false);
+  const e = hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(d))));
+  e.turn = false;
+  for (const o of e.objects) transformObject(o, rotateM(-Math.PI / 2));
+  const plan2 = planExport(e);
+  assert.equal(plan2.problems.length, 0);
+  const used = (pl) => [...new Set(pl.files.map((f) => f.field.id))].sort();
+  assert.deepEqual(used(plan2), used(plan));
+  const whole = (pl) => bboxOf(pl.files.flatMap((f) => f.runs.flatMap((r) => r.pts)));
+  for (const k of ['x0', 'y0', 'x1', 'y1']) assert.ok(Math.abs(whole(plan2)[k] - whole(plan)[k]) < 8, `${k}: ${whole(plan2)[k]} vs ${whole(plan)[k]}`);
 });

@@ -1,0 +1,16 @@
+{
+  "name": "Split Stitch Studio",
+  "short_name": "Split Stitch",
+  "description": "Draw, edit and split embroidery designs. Exports Brother PES files, with multi-position hoop (SA434 / EF71) splitting.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#efebe4",
+  "theme_color": "#b4325f",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

@@ -3,19 +3,28 @@
 import { designRuns } from '../core/model.js';
 import { splitRuns, sectionRuns, tackRuns, tackFlip } from '../core/split.js';
 import { runsToCommands, writePES, commandStats } from '../core/pes.js';
-import { hoopGeometry } from '../core/hoops.js';
+import { hoopGeometry, toHoop } from '../core/hoops.js';
 import { bboxOf, bboxUnion } from '../core/geom.js';
 import { threadName } from '../core/threads.js';
 
 export const safeName = (s) => (String(s || 'design').normalize('NFKD').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_').slice(0, 40) || 'design');
 
+// The design the way the machine sees it: the hoop upright. A design made with the hoop on its
+// side (landscape) is turned a quarter turn.
+export function machineRuns(design) {
+  const g = hoopGeometry(design.hoop, { spacing: design.spacing, margin: design.margin });
+  const turned = !!design.turn && g.hoop.multi;
+  let runs = designRuns(design);
+  if (turned) runs = runs.map((r) => ({ ...r, pts: r.pts.map(toHoop) }));
+  return { g, runs, turned };
+}
+
 // opts: { base, tacks, keepOrder, truncated }
 export function planExport(design, opts = {}) {
   const { tacks = true, keepOrder = false, truncated = false } = opts;
   const base = safeName(opts.base || design.name);
-  const g = hoopGeometry(design.hoop, { spacing: design.spacing, margin: design.margin });
-  const runs = designRuns(design);
-  const plan = { g, base, multi: g.hoop.multi, files: [], problems: [], empty: !runs.length, cutCount: 0, tooBig: null };
+  const { g, runs, turned } = machineRuns(design);
+  const plan = { g, turned, base, multi: g.hoop.multi, files: [], problems: [], empty: !runs.length, cutCount: 0, tooBig: null };
   if (!runs.length) return plan;
 
   if (!g.hoop.multi) {
@@ -75,8 +84,16 @@ export function guideText(design, plan, opts) {
     L.push('BEFORE YOU START');
     L.push('- Hoop the fabric once, with stabiliser. Keep it in the hoop until every file is sewn:');
     L.push('  between files you only move the HOOP to another position on the machine.');
-    L.push('- TOP / MIDDLE / BOTTOM say which part of the hoop is under the needle, with the hoop');
-    L.push('  looked at the way it is drawn on screen. TOP is the end farthest from you on the machine.');
+    if (plan.turned) {
+      L.push('- TOP / MIDDLE / BOTTOM say which part of the hoop is under the needle. TOP is the end');
+      L.push('  farthest from you on the machine (on screen it was the right-hand end of the hoop).');
+      L.push('- This design was made with the hoop on its side (landscape). The files are turned a');
+      L.push('  quarter turn to match the hoop on the machine: the LEFT side of your design is at the');
+      L.push('  BOTTOM end of the hoop, and the top of your design points to the left.');
+    } else {
+      L.push('- TOP / MIDDLE / BOTTOM say which part of the hoop is under the needle, with the hoop');
+      L.push('  looked at the way it is drawn on screen. TOP is the end farthest from you on the machine.');
+    }
     L.push('- Do not move or resize the pattern on the machine screen: each file must stay centred.');
     if (opts.tacks) {
       L.push('- Each file starts with two tiny "positioning tacks" in opposite corners of its 100 x 100 mm');

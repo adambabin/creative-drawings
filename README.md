@@ -52,12 +52,29 @@ move each pattern by hand.
 **Always sew a test on scrap fabric first.** If sections come out slightly apart or overlapping on
 your machine, adjust *Distance between positions* under *Hoop fine-tuning* in the export window.
 
+### Portrait or landscape
+
+For a design that is wider than it is tall, set **Hoop view** to **Landscape** in the Design panel
+(or *View → Lay the hoop on its side*). The hoop is then drawn lying down, with its Top end on the
+right, and you draw the design the right way up. Export turns the files a quarter turn so they
+match the hoop on the machine: the left side of the design ends up at the Bottom end of the hoop.
+The pictures in the export window and the stitch-out guide show the hoop upright, as it sits on
+the machine.
+
 ## Getting files into Artspira
 
 1. Export and save the `.pes` file(s) to your phone or tablet.
 2. In Artspira open **My Creations**, tap **+** and choose **Import External Files**.
 3. Pick the file and send it to the machine as usual. Import split files one at a time and sew
    them in their numbered order.
+
+## On a phone or tablet
+
+The app works in the browser, and can be put on the home screen like an app: in Safari on an
+iPhone or iPad tap **Share → Add to Home Screen**. Turning the device refits the hoop to the
+screen, and the round button in the corner of the drawing area brings the whole hoop back after
+zooming. A home-screen app keeps its own saved work, separate from Safari, so use
+*File → Save project* before removing it or adding it again.
 
 ## Putting it online with GitHub Pages
 

@@ -55,14 +55,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border: 1px solid transparent; border-radius: 8px;
   background: transparent; cursor: pointer; white-space: nowrap;
 }
-.btn:hover { background: #f1ede6; }
+@media (hover: hover) { .btn:hover { background: #f1ede6; } }
 .btn:active { background: #e8e3da; }
 .btn:disabled { opacity: 0.4; cursor: default; background: transparent; }
 .btn svg { width: 18px; height: 18px; flex: none; }
 .btn.primary { background: var(--accent); color: #fff; font-weight: 600; padding: 0 14px; }
-.btn.primary:hover { background: var(--accent-dark); }
+@media (hover: hover) { .btn.primary:hover { background: var(--accent-dark); } }
 .btn.outline { border-color: var(--line); background: var(--panel); }
-.btn.outline:hover { background: var(--panel-2); border-color: #d2ccc0; }
+@media (hover: hover) { .btn.outline:hover { background: var(--panel-2); border-color: #d2ccc0; } }
 .btn.small { height: 28px; padding: 0 8px; font-size: 13px; }
 .btn.icon { width: 34px; padding: 0; }
 .btn.small.icon { width: 28px; }
@@ -72,7 +72,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   height: 34px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
   padding: 0 8px; max-width: 250px; cursor: pointer;
 }
-.hoop-pick { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.hoop-pick { display: flex; align-items: center; gap: 6px; color: var(--muted); flex: 0 1 auto; min-width: 0; }
+.hoop-pick .select { flex: 0 1 auto; min-width: 96px; } /* gives way first when the top bar is tight */
 .hoop-pick label { font-size: 12px; }
 
 /* ------------------------------------------------------------ tool bar */
@@ -93,7 +94,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 9.5px; line-height: 1;
 }
 .tool svg { width: 21px; height: 21px; }
-.tool:hover { background: #f1ede6; }
+@media (hover: hover) { .tool:hover { background: #f1ede6; } }
+.tool:active { background: #e8e3da; }
 .tool.active { background: var(--accent); color: #fff; }
 .tool-sep { width: 28px; height: 1px; background: var(--line); margin: 5px 0; flex: none; }
 
@@ -108,6 +110,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   transition: opacity 0.4s;
 }
 #hint:empty { opacity: 0; }
+#fit-btn { position: absolute; right: 10px; bottom: 10px; width: 40px; height: 40px; padding: 0; border-radius: 999px; background: var(--panel); box-shadow: var(--shadow); color: #3a3f4a; }
+#fit-btn svg { width: 19px; height: 19px; }
 #floating { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 8px; }
 #floating .btn { background: var(--panel); box-shadow: var(--shadow); height: 40px; padding: 0 16px; border-radius: 999px; }
 #floating .btn.primary { background: var(--accent); }
@@ -175,7 +179,7 @@ input[type='number']::-webkit-outer-spin-button, input[type='number']::-webkit-i
   display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 7px; cursor: pointer; user-select: none;
   border: 1px solid transparent;
 }
-.olist li:hover { background: var(--panel-2); }
+@media (hover: hover) { .olist li:hover { background: var(--panel-2); } }
 .olist li.sel { background: var(--accent-soft); border-color: #f2c9d6; }
 .olist li.hiddenobj { opacity: 0.45; }
 .olist .num { width: 18px; text-align: right; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
@@ -208,7 +212,7 @@ input[type='number']::-webkit-outer-spin-button, input[type='number']::-webkit-i
 .palette-name { margin-top: 8px; font-size: 12.5px; color: var(--muted); min-height: 16px; }
 .menu { min-width: 200px; padding: 6px; }
 .menu button { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 7px; cursor: pointer; }
-.menu button:hover { background: #f1ede6; }
+@media (hover: hover) { .menu button:hover { background: #f1ede6; } }
 .menu button svg { width: 17px; height: 17px; color: var(--muted); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
 
@@ -265,7 +269,7 @@ details.adv summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .trace-chip.off { opacity: 0.45; text-decoration: line-through; }
 .type-hint { font-size: 12px; color: var(--muted); line-height: 1.4; margin: -2px 0 6px; }
 
-#toasts { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+#toasts { position: fixed; left: 0; right: 0; bottom: 46px; padding: 0 12px; z-index: 100; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { background: rgba(32, 36, 44, 0.94); color: #fff; padding: 9px 16px; border-radius: 10px; font-size: 13.5px; box-shadow: var(--shadow); max-width: min(92vw, 520px); text-align: center; animation: pop 0.18s ease-out; }
 .toast.bad { background: #a5281b; }
 @keyframes pop { from { transform: translateY(8px); opacity: 0; } }
@@ -277,7 +281,7 @@ details.adv summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 }
 
 /* ------------------------------------------------------------ small screens (phones / narrow tablets) */
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-height: 520px) {
   #app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 50px minmax(0, 1fr) 58px 26px;
@@ -306,6 +310,36 @@ details.adv summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .brand span { display: none; }
   #hint { font-size: 12px; top: 6px; }
   .btn.primary { padding: 0 10px; }
+}
+
+/* ------------------------------------------------------------ touch screens and the home-screen web app */
+/* keep clear of the notch, the rounded corners and the home indicator */
+#app {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--panel);
+}
+#toasts { bottom: calc(46px + env(safe-area-inset-bottom)); }
+.toast.has-action { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; text-align: left; }
+.toast.has-action span { flex: 1 1 180px; }
+.toast.has-action button { flex: none; border: 1px solid rgba(255, 255, 255, 0.55); background: transparent; color: #fff; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-weight: 600; }
+.modal-back {
+  padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+}
+@media (max-width: 860px), (max-height: 520px) {
+  #toasts { bottom: calc(96px + env(safe-area-inset-bottom)); } /* above the tool bar */
+  #side {
+    top: calc(50px + env(safe-area-inset-top)); bottom: calc(84px + env(safe-area-inset-bottom)); right: env(safe-area-inset-right);
+    transform: translateX(calc(105% + env(safe-area-inset-right)));
+  }
+}
+/* it is an app, not a page: no text selection or long-press menus on the controls, and no zooming of the
+   whole page by accident (two fingers on the hoop zoom the design instead) */
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, select, .modal-body { -webkit-user-select: text; user-select: text; }
+#app { touch-action: pan-x pan-y; }
+/* iPhones zoom the page when a box with small text is tapped; 16px keeps them from doing it */
+@media (pointer: coarse) {
+  input[type='text'], input[type='number'], input:not([type]), select, textarea, .input, .select { font-size: 16px; }
 }
 
 #print-root { display: none; }

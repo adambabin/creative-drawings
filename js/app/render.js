@@ -21,30 +21,48 @@ export function resize() {
   dpr = Math.min(3, window.devicePixelRatio || 1);
   W = Math.max(50, r.width);
   H = Math.max(50, r.height);
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  const w = Math.round(W * dpr), h = Math.round(H * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
+// The screen changed size (the device was turned, a window was resized, or a phone's web app
+// finished starting up). A view that still shows the whole hoop is fitted again; a view the person
+// zoomed or moved keeps its middle in the middle.
+let fitted = null;
+export function resized() {
+  const w0 = W, h0 = H;
+  resize();
+  if (Math.abs(W - w0) < 0.5 && Math.abs(H - h0) < 0.5) return false;
+  const v = S.view;
+  if (isFitted()) fitView();
+  else { v.ox += (W - w0) / 2; v.oy += (H - h0) / 2; }
+  return true;
+}
+// true while the view is exactly what "Fit hoop to screen" gives
+export const isFitted = () => !!fitted && fitted.zoom === S.view.zoom && fitted.ox === S.view.ox && fitted.oy === S.view.oy;
 export const viewSize = () => ({ W, H });
 export const toScreen = (p) => ({ x: S.view.ox + p.x * S.view.zoom, y: S.view.oy + p.y * S.view.zoom });
 export const toWorld = (x, y) => ({ x: (x - S.view.ox) / S.view.zoom, y: (y - S.view.oy) / S.view.zoom });
-export const geom = () => hoopGeometry(S.design.hoop, { spacing: S.design.spacing, margin: S.design.margin });
+export const geom = () => hoopGeometry(S.design.hoop, { spacing: S.design.spacing, margin: S.design.margin, turned: S.design.turn });
 
 // distance between the position brackets drawn left of a multi-position hoop (design units)
 const bracketStep = (z) => Math.max(62, 27 / z);
 
 export function fitView() {
   const g = geom();
-  // room for the hoop frame, the position brackets on the left and the hint bubble on top
+  // room for the hoop frame, the position brackets (left of an upright hoop, above one lying on
+  // its side) and the hint bubble on top
   const frame = 110, top = 46;
   const ow = g.outer.x1 - g.outer.x0, oh = g.outer.y1 - g.outer.y0;
-  let z = 0.3, left = frame;
-  for (let pass = 0; pass < 3; pass++) {
-    left = g.hoop.multi ? 135 + (g.fields.length - 1) * bracketStep(z) + 30 / z : frame;
-    z = Math.max(0.03, Math.min((W - 16) / (ow + frame + left), (H - top - 16) / (oh + frame * 2)));
+  let z = 0.3, extra = 0;
+  for (let pass = 0; pass < 6; pass++) {
+    extra = g.hoop.multi ? 25 + (g.fields.length - 1) * bracketStep(z) + 30 / z : 0;
+    const ew = g.turned ? 0 : extra, eh = g.turned ? extra : 0;
+    z = Math.max(0.03, Math.min((W - 16) / (ow + frame * 2 + ew), (H - top - 16) / (oh + frame * 2 + eh)));
   }
   S.view.zoom = z;
-  S.view.ox = W / 2 + ((left - frame) / 2) * z;
-  S.view.oy = top + (H - top) / 2 - 4;
+  S.view.ox = W / 2 + (g.turned ? 0 : (extra / 2) * z);
+  S.view.oy = top + (H - top) / 2 - 4 + (g.turned ? (extra / 2) * z : 0);
+  fitted = { zoom: S.view.zoom, ox: S.view.ox, oy: S.view.oy };
 }
 export function zoomAt(sx, sy, factor) {
   const z = Math.max(0.03, Math.min(40, S.view.zoom * factor));
@@ -181,28 +199,40 @@ function drawHoop(g) {
       ctx.setLineDash([14 / z, 8 / z]);
       ctx.lineWidth = 1.6 / z;
       ctx.beginPath();
-      if (f.y0 > a.y0 + 1) { ctx.moveTo(a.x0, f.y0); ctx.lineTo(a.x1, f.y0); }
-      if (f.y1 < a.y1 - 1) { ctx.moveTo(a.x0, f.y1); ctx.lineTo(a.x1, f.y1); }
+      if (g.turned) {
+        if (f.x0 > a.x0 + 1) { ctx.moveTo(f.x0, a.y0); ctx.lineTo(f.x0, a.y1); }
+        if (f.x1 < a.x1 - 1) { ctx.moveTo(f.x1, a.y0); ctx.lineTo(f.x1, a.y1); }
+      } else {
+        if (f.y0 > a.y0 + 1) { ctx.moveTo(a.x0, f.y0); ctx.lineTo(a.x1, f.y0); }
+        if (f.y1 < a.y1 - 1) { ctx.moveTo(a.x0, f.y1); ctx.lineTo(a.x1, f.y1); }
+      }
       ctx.stroke();
       ctx.setLineDash([]);
-      // bracket + label on the left of the hoop
-      const bx = o.x0 - 135 - i * bracketStep(z);
+      // bracket + label: left of an upright hoop, above one lying on its side
+      const off = 135 + i * bracketStep(z);
+      const bx = o.x0 - off, by = o.y0 - off;
       ctx.lineWidth = 5 / z;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(bx, f.y0 + 8); ctx.lineTo(bx, f.y1 - 8);
+      if (g.turned) { ctx.moveTo(f.x0 + 8, by); ctx.lineTo(f.x1 - 8, by); }
+      else { ctx.moveTo(bx, f.y0 + 8); ctx.lineTo(bx, f.y1 - 8); }
       ctx.stroke();
       ctx.lineWidth = 1.6 / z;
       ctx.beginPath();
-      ctx.moveTo(bx, f.y0 + 8); ctx.lineTo(bx + 26, f.y0 + 8);
-      ctx.moveTo(bx, f.y1 - 8); ctx.lineTo(bx + 26, f.y1 - 8);
+      if (g.turned) {
+        ctx.moveTo(f.x0 + 8, by); ctx.lineTo(f.x0 + 8, by + 26);
+        ctx.moveTo(f.x1 - 8, by); ctx.lineTo(f.x1 - 8, by + 26);
+      } else {
+        ctx.moveTo(bx, f.y0 + 8); ctx.lineTo(bx + 26, f.y0 + 8);
+        ctx.moveTo(bx, f.y1 - 8); ctx.lineTo(bx + 26, f.y1 - 8);
+      }
       ctx.stroke();
       // label (screen-space text so it stays readable)
-      const p = toScreenLocal(bx, f.cy);
+      const p = g.turned ? toScreenLocal(f.cx, by) : toScreenLocal(bx, f.cy);
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.translate(p.x - 9, p.y);
-      ctx.rotate(-Math.PI / 2);
+      if (g.turned) ctx.translate(p.x, p.y - 9);
+      else { ctx.translate(p.x - 9, p.y); ctx.rotate(-Math.PI / 2); }
       ctx.font = '600 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';

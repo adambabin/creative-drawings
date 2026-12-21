@@ -8,6 +8,7 @@ import { importSVG } from '../core/svg.js';
 import { toast } from './dom.js';
 import { geom, fitView } from './render.js';
 import { safeName } from './exporting.js';
+import { traceDialog } from './tracing.js';
 
 export function pickFile(accept) {
   return new Promise((resolve) => {
@@ -112,12 +113,7 @@ export async function importFile(file) {
     }
     if ((file.type || '').startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) {
       const backdrop = await imageBackdrop(file);
-      checkpoint();
-      S.design.backdrop = backdrop;
-      S.show.backdrop = true;
-      setSelection([]);
-      toast('Picture added as a tracing guide. Draw over it with the Line and Fill tools.');
-      refresh();
+      await traceDialog({ src: backdrop.src, name: base, guide: backdrop });
       return;
     }
     throw new Error('This file type is not supported. Use PES, DST, SVG, a picture, or a saved project.');

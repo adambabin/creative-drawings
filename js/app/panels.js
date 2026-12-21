@@ -4,11 +4,12 @@ import { S, refresh, checkpoint, selected, single, setSelection, objById, schedu
 import { h, icon, popover, closePopover, toast, mm } from './dom.js';
 import { THREADS, threadHex, threadName } from '../core/threads.js';
 import { DEFAULTS } from '../core/stitchgen.js';
-import { regenerate, transformObject, objectBBox, cloneObject, textToPath, objectRuns, makeStitches, designStats } from '../core/model.js';
+import { regenerate, transformObject, objectBBox, cloneObject, textToPath, objectRuns, makeStitches, designStats, satinAngle } from '../core/model.js';
 import { translateM, scaleM, rotateM } from '../core/geom.js';
 import { HOOPS } from '../core/hoops.js';
 import { geom, fitView } from './render.js';
 import * as T from './tools.js';
+import { traceDialog } from './tracing.js';
 
 let openText = () => {};
 export const setOpenText = (fn) => { openText = fn; };
@@ -62,27 +63,39 @@ function check(label, value, onChange, title) {
   return h('label', { class: 'row', title: title || null, style: { cursor: 'pointer' } }, h('span', { class: 'lbl' }, label), box);
 }
 
-const typeKey = (st) => (st.type === 'fill' ? 'fill' : st.type === 'satin' ? 'satin' : st.repeats > 1 ? 'bean' : 'run');
+const typeKey = (st) => (st.type === 'fill' ? (st.len >= 60 ? 'satinfill' : 'fill') : st.type === 'satin' ? 'satin' : st.repeats > 1 ? 'bean' : 'run');
+const FILL_TYPES = [['fill', 'Fill stitch', 'Rows of short stitches. Best for bigger areas.'], ['satinfill', 'Satin', 'Long glossy stitches from edge to edge. Best for narrow shapes.']];
+const LINE_TYPES = [['run', 'Line', 'A single line of stitches'], ['bean', 'Triple', 'Every stitch sewn three times, for a bolder line'], ['satin', 'Satin', 'A zigzag column that follows the line']];
+const TYPE_HINT = {
+  fill: 'Fill stitch: rows of short stitches that cover the shape. Best for bigger areas.',
+  satinfill: 'Satin stitch: long, glossy stitches from edge to edge. Best for narrow shapes, up to about 7 mm across. Wider shapes get split stitches.',
+  run: 'A single line of stitches along the outline.',
+  bean: 'Each stitch is sewn three times, for a bolder line.',
+  satin: 'A zigzag column that follows the outline. Set how wide it is below.',
+};
+const canFill = (o) => o.kind === 'text' || (o.kind === 'path' && (o.paths.some((p) => p.closed) || o.stitch.type === 'fill'));
+
+// Switch stitch settings `st` to one of the five types, keeping what still makes sense.
+function setType(st, k, autoAngle) {
+  const angle = st.angle, width = st.width;
+  for (const f of Object.keys(st)) delete st[f];
+  Object.assign(st, DEFAULTS[k]);
+  if (k === 'satinfill' && autoAngle) st.angle = autoAngle();
+  else if (st.type === 'fill' && angle !== undefined) st.angle = angle;
+  if (width && st.type !== 'fill') st.width = width; // a line remembers its satin width while it is a plain line
+}
 
 // Editor for stitch settings. `apply()` is called after every change; `begin()` before the first change of a gesture.
-function stitchEditor(st, apply, begin, rerender) {
+// opts: { fill: offer the fill types, autoAngle: () => degrees across the shape }
+function stitchEditor(st, apply, begin, rerender, opts = {}) {
   const key = typeKey(st);
-  const seg = h('div', { class: 'seg' },
-    [['run', 'Line'], ['bean', 'Triple'], ['satin', 'Satin'], ['fill', 'Fill']].map(([k, label]) =>
-      h('button', {
-        class: k === key ? 'on' : '',
-        onclick: () => {
-          if (k === key) return;
-          begin();
-          const angle = st.angle;
-          for (const f of Object.keys(st)) delete st[f];
-          Object.assign(st, DEFAULTS[k]);
-          if (k === 'fill' && angle !== undefined) st.angle = angle;
-          apply();
-          rerender();
-        },
-      }, label)));
-  const rows = [h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Stitch type'), h('div', { class: 'grow' }, seg))];
+  const segOf = (list) => h('div', { class: 'seg' }, list.map(([k, label, title]) =>
+    h('button', { class: k === key ? 'on' : '', title, onclick: () => { if (k === key) return; begin(); setType(st, k, opts.autoAngle); apply(); rerender(); } }, label)));
+  const fills = opts.fill !== false || st.type === 'fill';
+  const rows = [];
+  if (fills) rows.push(h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Fill with'), h('div', { class: 'grow' }, segOf(FILL_TYPES))));
+  rows.push(h('div', { class: 'row' }, h('span', { class: 'lbl' }, fills ? 'Or outline' : 'Stitch type'), h('div', { class: 'grow' }, segOf(LINE_TYPES))));
+  rows.push(h('p', { class: 'type-hint' }, TYPE_HINT[key]));
   const set = (k) => (v) => { st[k] = v; apply(); };
   if (st.type === 'run') {
     rows.push(slider({ label: 'Stitch length', value: st.len, min: 1, max: 7, step: 0.1, onInput: set('len'), onBegin: begin }));
@@ -91,14 +104,15 @@ function stitchEditor(st, apply, begin, rerender) {
     rows.push(slider({ label: 'Density', value: st.spacing, min: 0.25, max: 1.5, step: 0.05, onInput: set('spacing'), onBegin: begin, title: 'Gap between stitches. Smaller = denser.' }));
     rows.push(check('Underlay', st.underlay, (v) => { begin(); st.underlay = v; apply(); refresh(); }, 'A centre line sewn first so the satin sits on top of the fabric.'));
   } else {
-    const long = st.len >= 60;
-    rows.push(h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Fill style'), h('div', { class: 'grow' },
-      h('div', { class: 'seg' },
-        h('button', { class: long ? '' : 'on', onclick: () => { begin(); st.len = 35; st.underlay = true; apply(); rerender(); } }, 'Tatami'),
-        h('button', { class: long ? 'on' : '', title: 'Long stitches across the shape, like satin. Best for lettering and narrow shapes.', onclick: () => { begin(); st.len = 70; st.underlay = false; apply(); rerender(); } }, 'Satin-look')))));
-    rows.push(slider({ label: 'Angle', value: st.angle ?? 45, min: 0, max: 180, step: 1, unit: '°', scale: 1, onInput: set('angle'), onBegin: begin }));
+    const satin = key === 'satinfill';
+    rows.push(slider({ label: 'Angle', value: st.angle ?? 45, min: 0, max: 180, step: 1, unit: '°', scale: 1, onInput: set('angle'), onBegin: begin, title: 'Direction of the stitches' }));
+    if (satin && opts.autoAngle) {
+      rows.push(h('div', { class: 'row' }, h('span', { class: 'lbl' }), h('button', { class: 'btn outline small', title: 'Turn the stitches so they run across the narrow side of the shape', onclick: () => { begin(); st.angle = opts.autoAngle(); apply(); rerender(); } }, 'Across the shape')));
+    }
     rows.push(slider({ label: 'Density', value: st.spacing, min: 0.25, max: 1.5, step: 0.05, onInput: set('spacing'), onBegin: begin, title: 'Gap between rows. Smaller = denser.' }));
-    rows.push(slider({ label: 'Stitch length', value: st.len, min: 1.5, max: 9, step: 0.1, onInput: set('len'), onBegin: begin }));
+    rows.push(satin
+      ? slider({ label: 'Longest stitch', value: st.len, min: 6, max: 9, step: 0.1, onInput: set('len'), onBegin: begin, title: 'Stitches longer than this are split in two, so they do not snag.' })
+      : slider({ label: 'Stitch length', value: st.len, min: 1.5, max: 5.9, step: 0.1, onInput: set('len'), onBegin: begin }));
     rows.push(slider({ label: 'Pull comp.', value: st.pull ?? 0, min: 0, max: 1, step: 0.05, onInput: set('pull'), onBegin: begin, title: 'Sews slightly past the outline to make up for the fabric pulling in.' }));
     rows.push(check('Underlay', st.underlay, (v) => { begin(); st.underlay = v; apply(); refresh(); }, 'A light layer sewn first, across the fill direction.'));
   }
@@ -118,7 +132,7 @@ function toolPanel() {
   return h('div', { class: 'panel' },
     h('h3', null, title),
     colorRow('Thread', S.color, (c) => { S.color = c; scheduleSave(); refresh(); }),
-    stitchEditor(st, () => {}, () => {}, rerender),
+    stitchEditor(st, () => {}, () => {}, rerender, { fill: ['shape', 'rect', 'ellipse'].includes(tool) }),
     tool in S.toolSmooth ? check('Smooth curves', S.toolSmooth[tool], (v) => { S.toolSmooth[tool] = v; }, 'Round the corners into flowing curves.') : null);
 }
 
@@ -169,7 +183,7 @@ function objectPanel(o) {
       rows.push(h('div', { class: 'callout' }, 'Stitches in this part were edited by hand. Changing the settings below re-creates them from the shape. ',
         h('button', { class: 'btn outline small', style: { marginTop: '6px' }, onclick: () => { checkpoint(); regenerate(o); refresh(); } }, 'Re-create stitches now')));
     }
-    rows.push(...stitchEditor(o.stitch, apply, begin, rerender));
+    rows.push(...stitchEditor(o.stitch, apply, begin, rerender, { fill: canFill(o), autoAngle: () => satinAngle(o) }));
   }
   if (o.kind === 'path') {
     rows.push(check('Smooth curves', o.smooth, (v) => { checkpoint(); o.smooth = v; regenerate(o); refresh(); }, 'Round the corners into flowing curves.'));
@@ -193,9 +207,21 @@ function objectPanel(o) {
 }
 
 function multiPanel(objs) {
+  const shapes = objs.filter((o) => o.kind !== 'stitches');
+  const fillable = shapes.filter(canFill);
+  const keys = new Set(shapes.map((o) => typeKey(o.stitch)));
+  const now = keys.size === 1 ? [...keys][0] : null;
+  const segOf = (list, targets) => h('div', { class: 'seg' }, list.map(([k, label, title]) =>
+    h('button', {
+      class: k === now ? 'on' : '', title,
+      onclick: () => { checkpoint(); for (const o of targets) { setType(o.stitch, k, () => satinAngle(o)); regenerate(o); } refresh(); },
+    }, label)));
   return h('div', { class: 'panel' },
     h('h3', null, `${objs.length} parts selected`),
     colorRow('Thread', objs[0].color, (c) => { checkpoint(); for (const o of objs) o.color = c; S.color = c; refresh(); }),
+    fillable.length ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Fill with'), h('div', { class: 'grow' }, segOf(FILL_TYPES, fillable))) : null,
+    shapes.length ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, fillable.length ? 'Or outline' : 'Stitch type'), h('div', { class: 'grow' }, segOf(LINE_TYPES, shapes))) : null,
+    shapes.length ? h('p', { class: 'type-hint' }, fillable.length && fillable.length < shapes.length ? 'Fill types only change the closed shapes in the selection.' : 'Changes every selected part.') : null,
     transformRows(objs),
     h('div', { class: 'btn-row' },
       btn('Duplicate', () => T.duplicateSelection(), { icon: 'copy' }),
@@ -316,8 +342,10 @@ function designPanel() {
       slider({ label: 'See-through', value: (bd.opacity ?? 0.5) * 100, min: 5, max: 100, step: 5, unit: '%', scale: 1, onInput: (v) => { bd.opacity = v / 100; } }),
       slider({ label: 'Width', value: bd.w, min: 10, max: 400, step: 1, onInput: (v) => { const k = v / bd.w; bd.w = v; bd.h *= k; } }),
       check('Show', S.show.backdrop, (v) => { S.show.backdrop = v; refresh(); }),
-      h('div', { class: 'btn-row' }, btn('Remove picture', () => { checkpoint(); d.backdrop = null; refresh(); }, { icon: 'trash' })),
-      h('p', { class: 'note' }, 'The picture is only a guide to draw over. It is not stitched.')) : null,
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn primary small', onclick: () => traceDialog({ src: bd.src, place: bd }), title: 'Turn this picture into stitches automatically' }, icon('image'), 'Auto-trace…'),
+        btn('Remove picture', () => { checkpoint(); d.backdrop = null; refresh(); }, { icon: 'trash' })),
+      h('p', { class: 'note' }, 'The picture itself is not stitched. Auto-trace turns it into stitches, or draw over it by hand.')) : null,
     !d.objects.length ? h('div', { class: 'panel' }, h('h3', null, 'Getting started'),
       h('p', { class: 'note' }, 'Pick a drawing tool on the left (Line, Fill, Box, Oval, Text…) and draw inside the hoop, or use Import to open a PES, DST or SVG file.'),
       h('p', { class: 'note' }, 'The coloured brackets beside the hoop show the three positions of the multi-position hoop. When you export, the design is split into one PES file per position.')) : null,

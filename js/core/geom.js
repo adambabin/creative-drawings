@@ -251,3 +251,28 @@ export function ringArea(r) {
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j].x + r[i].x) * (r[j].y - r[i].y);
   return a / 2;
 }
+
+// Direction (degrees, 0..180) of the long axis of a shape given by its rings, or null when the
+// shape is about as wide as it is tall.
+export function longAxisAngle(rings) {
+  const segs = [];
+  let sw = 0, mx = 0, my = 0;
+  for (const r of rings) {
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const a = r[j], b = r[i], l = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!l) continue;
+      const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      segs.push([cx, cy, l]);
+      sw += l; mx += cx * l; my += cy * l;
+    }
+  }
+  if (!sw) return null;
+  mx /= sw; my /= sw;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const [x, y, l] of segs) { sxx += l * (x - mx) * (x - mx); syy += l * (y - my) * (y - my); sxy += l * (x - mx) * (y - my); }
+  const tr = sxx + syy, disc = Math.sqrt(Math.max(0, (tr * tr) / 4 - (sxx * syy - sxy * sxy)));
+  const big = tr / 2 + disc, small = tr / 2 - disc;
+  if (small > 0 && big / small < 1.3) return null;
+  const deg = (Math.atan2(2 * sxy, sxx - syy) / 2) * (180 / Math.PI);
+  return ((deg % 180) + 180) % 180;
+}

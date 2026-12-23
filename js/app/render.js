@@ -46,16 +46,20 @@ export const geom = () => hoopGeometry(S.design.hoop, { spacing: S.design.spacin
 
 // distance between the position brackets drawn left of a multi-position hoop (design units)
 const bracketStep = (z) => Math.max(62, 27 / z);
+// The side of the hoop that clips onto the machine is drawn as a bar with round pegs: on the left
+// of an upright hoop, on top of one lying on its side. Its width, and the gap before the brackets:
+const mountW = (z) => Math.max(72, 18 / z);
+const mountGap = (z) => Math.max(40, 10 / z);
 
 export function fitView() {
   const g = geom();
-  // room for the hoop frame, the position brackets (left of an upright hoop, above one lying on
-  // its side) and the hint bubble on top
+  // room for the hoop frame, the machine-side bar and the position brackets (left of an upright
+  // hoop, above one lying on its side) and the hint bubble on top
   const frame = 110, top = 46;
   const ow = g.outer.x1 - g.outer.x0, oh = g.outer.y1 - g.outer.y0;
   let z = 0.3, extra = 0;
   for (let pass = 0; pass < 6; pass++) {
-    extra = g.hoop.multi ? 25 + (g.fields.length - 1) * bracketStep(z) + 30 / z : 0;
+    extra = mountW(z) - 15 + (g.hoop.multi ? mountGap(z) + (g.fields.length - 1) * bracketStep(z) + 30 / z : 4 / z);
     const ew = g.turned ? 0 : extra, eh = g.turned ? extra : 0;
     z = Math.max(0.03, Math.min((W - 16) / (ow + frame * 2 + ew), (H - top - 16) / (oh + frame * 2 + eh)));
   }
@@ -139,9 +143,51 @@ function roundRect(x, y, w, h, r) {
 }
 
 // ---------------------------------------------------------------- hoop
+// The bar that stands for the hoop's mount, with its label.
+function drawMount(g) {
+  const z = S.view.zoom, o = g.outer;
+  const w = mountW(z), r = Math.min(w * 0.3, 30);
+  // along the straight part of the frame's side; it tucks a little way under the frame
+  const a0 = (g.turned ? o.x0 : o.y0) + 70, a1 = (g.turned ? o.x1 : o.y1) - 70;
+  const edge = (g.turned ? o.y0 : o.x0) - 95;
+  const bar = (b0, b1) => (g.turned ? roundRect(b0, edge - w, b1 - b0, w + 30, w * 0.3) : roundRect(edge - w, b0, w + 30, b1 - b0, w * 0.3));
+  ctx.fillStyle = '#8d8a84';
+  bar(a0, a1);
+  ctx.fill();
+  ctx.strokeStyle = '#6f6c66';
+  ctx.lineWidth = 1.5 / z;
+  ctx.stroke();
+  // round pegs, in pairs towards both ends
+  const mid = edge - w / 2, len = a1 - a0;
+  for (const t of [0.07, 0.19, 0.81, 0.93]) {
+    const at = a0 + len * t;
+    ctx.beginPath();
+    if (g.turned) ctx.arc(at, mid, r, 0, Math.PI * 2); else ctx.arc(mid, at, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#e9e6df';
+    ctx.fill();
+    ctx.strokeStyle = '#5d5a55';
+    ctx.lineWidth = 1.5 / z;
+    ctx.stroke();
+  }
+  // label (screen-space text so it stays readable), in the middle of the bar
+  if (len * z < 130) return;
+  const p = g.turned ? toScreenLocal((a0 + a1) / 2, mid) : toScreenLocal(mid, (a0 + a1) / 2);
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.translate(p.x, p.y);
+  if (!g.turned) ctx.rotate(-Math.PI / 2);
+  ctx.font = '700 10px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.fillText('MACHINE SIDE', 0, 0.5);
+  ctx.restore();
+}
+
 function drawHoop(g) {
   const z = S.view.zoom;
   const o = g.outer;
+  drawMount(g);
   // plastic frame
   ctx.fillStyle = '#c3bcae';
   roundRect(o.x0 - 95, o.y0 - 95, o.x1 - o.x0 + 190, o.y1 - o.y0 + 190, 120);
@@ -208,8 +254,8 @@ function drawHoop(g) {
       }
       ctx.stroke();
       ctx.setLineDash([]);
-      // bracket + label: left of an upright hoop, above one lying on its side
-      const off = 135 + i * bracketStep(z);
+      // bracket + label: left of an upright hoop, above one lying on its side, beyond the machine-side bar
+      const off = 95 + mountW(z) + mountGap(z) + i * bracketStep(z);
       const bx = o.x0 - off, by = o.y0 - off;
       ctx.lineWidth = 5 / z;
       ctx.lineCap = 'round';
@@ -555,8 +601,19 @@ export function drawPreview(cv, { runs, g, field, tackRuns: tacks = [] }) {
   cv.width = cw * r; cv.height = ch * r;
   const o = g.outer;
   const pad = 40;
-  const s = Math.min(cw / (o.x1 - o.x0 + pad * 2), ch / (o.y1 - o.y0 + pad * 2));
-  c.setTransform(r * s, 0, 0, r * s, (r * cw) / 2 - r * s * ((o.x0 + o.x1) / 2), (r * ch) / 2 - r * s * ((o.y0 + o.y1) / 2));
+  // the machine-side bar, on the left of the hoop
+  const s0 = Math.min(cw / (o.x1 - o.x0 + pad * 2), ch / (o.y1 - o.y0 + pad * 2));
+  const bw = Math.max(60, 9 / s0);
+  const s = Math.min(cw / (o.x1 - o.x0 + pad * 2 + bw), ch / (o.y1 - o.y0 + pad * 2));
+  c.setTransform(r * s, 0, 0, r * s, (r * cw) / 2 - r * s * ((o.x0 + o.x1 - bw) / 2), (r * ch) / 2 - r * s * ((o.y0 + o.y1) / 2));
+  c.fillStyle = '#8d8a84';
+  c.fillRect(o.x0 - bw, o.y0 + 70, bw, o.y1 - o.y0 - 140);
+  c.fillStyle = '#e9e6df';
+  for (const t of [0.07, 0.19, 0.81, 0.93]) {
+    c.beginPath();
+    c.arc(o.x0 - bw / 2, o.y0 + 70 + (o.y1 - o.y0 - 140) * t, bw * 0.28, 0, Math.PI * 2);
+    c.fill();
+  }
   c.fillStyle = '#f3f0ea';
   c.fillRect(o.x0, o.y0, o.x1 - o.x0, o.y1 - o.y0);
   if (field) {

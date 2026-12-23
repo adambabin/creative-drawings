@@ -3,6 +3,8 @@
 // object kinds
 //   path     - drawn shape: { paths: [{ pts, closed }], smooth }
 //   text     - lettering:   { text, font, size, spacing, glyphs: [[ring...]...] (local outlines), m: matrix }
+//              lettering in a digitised embroidery font has `cols` (satin columns and running stitches,
+//              see stitchfont.js) instead of outlines, and stitch settings of type 'efont'
 //   stitches - raw stitches (imported files, manual stitches)
 // Every object carries `stitches` ([{x, y, j?}]) and `color` (Brother palette index).
 // Generated objects keep `stitch` settings; `edited: true` means the stitches were changed by hand
@@ -11,6 +13,7 @@
 import { smoothPath, bboxOf, bboxUnion, applyM, mulM, IDENTITY, simplifyRing, longAxisAngle } from './geom.js';
 import { genRun, genSatin, genFill, joinRuns, DEFAULTS } from './stitchgen.js';
 import { routeChains } from './route.js';
+import { columnRuns } from './satin.js';
 
 let counter = 0;
 export const uid = () => `o${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -38,7 +41,7 @@ export function flatPaths(obj) {
   }
   if (obj.kind === 'text') {
     const out = [];
-    obj.glyphs.forEach((rings, g) => {
+    (obj.glyphs || []).forEach((rings, g) => {
       for (const r of rings) out.push({ pts: r.map((p) => applyM(obj.m, p)), closed: true, g });
     });
     return out;
@@ -49,6 +52,12 @@ export function flatPaths(obj) {
 export function regenerate(obj) {
   if (obj.kind === 'stitches') return obj;
   const st = obj.stitch || DEFAULTS.run;
+  if (obj.kind === 'text' && obj.cols) {
+    // digitised lettering: the font says where every column goes, the settings only tune it
+    obj.stitches = joinRuns(columnRuns(obj.cols, obj.m, { spacing: st.spacing, pull: st.pull, underlay: st.underlay }), st.locks !== false);
+    obj.edited = false;
+    return obj;
+  }
   const subs = flatPaths(obj).filter((s) => s.pts.length >= 2);
   const runs = [];
   if (st.type === 'fill') {

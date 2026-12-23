@@ -1,8 +1,15 @@
-// Lettering: turns text into glyph outlines using bundled open-licensed fonts.
+// Lettering. Two kinds of bundled, open-licensed fonts:
+//   - digitised embroidery fonts (stitchfont.js): every letter was drawn as satin columns by a person
+//   - outline fonts (below): ordinary type, whose letter shapes are filled with stitches
 
 import { parse } from '../../vendor/opentype.min.mjs';
 import { simplifyRing, bboxOf, bboxUnion } from './geom.js';
 import { regenerate, uid } from './model.js';
+import { layoutStitchText } from './stitchfont.js';
+
+// Stitch settings of lettering in a digitised font. spacing 0 = the spacing the font was made with.
+export const STITCH_FONT_STITCH = { type: 'efont', spacing: 0, pull: 0, underlay: true, locks: true };
+const nameOf = (text) => String(text).replace(/\s+/g, ' ').trim().slice(0, 24) || 'Text';
 
 export const FONTS = [
   { id: 'poppins', name: 'Poppins Bold', file: 'fonts/poppins-bold.woff' },
@@ -107,7 +114,32 @@ export function makeText(font, { text, fontId, size = 15, spacing = 0, stitch, c
 export function updateText(obj, font, { text, fontId, size, spacing }) {
   obj.text = text; obj.font = fontId; obj.size = size; obj.spacing = spacing;
   obj.name = String(text).replace(/\s+/g, ' ').slice(0, 24) || 'Text';
+  delete obj.cols;
   obj.glyphs = layoutText(font, text, { size, spacing });
+  regenerate(obj);
+  return obj;
+}
+
+// ---------------------------------------------------------------- lettering in a digitised embroidery font
+// `font` comes from loadStitchFont(); size = height of a capital letter in mm.
+export function makeStitchText(font, { text, fontId, size = 15, spacing = 0, stitch, color = 20, x = 0, y = 0 }) {
+  const obj = {
+    id: uid(), kind: 'text', name: nameOf(text), color, visible: true,
+    text, font: fontId, size, spacing,
+    glyphs: [], cols: layoutStitchText(font, text, { size, spacing }),
+    m: [1, 0, 0, 1, x, y],
+    stitch: { ...STITCH_FONT_STITCH, ...(stitch && stitch.type === 'efont' ? stitch : {}) }, stitches: [], edited: false,
+  };
+  regenerate(obj);
+  return obj;
+}
+
+export function updateStitchText(obj, font, { text, fontId, size, spacing }) {
+  obj.text = text; obj.font = fontId; obj.size = size; obj.spacing = spacing;
+  obj.name = nameOf(text);
+  obj.glyphs = [];
+  obj.cols = layoutStitchText(font, text, { size, spacing });
+  if (!obj.stitch || obj.stitch.type !== 'efont') obj.stitch = { ...STITCH_FONT_STITCH };
   regenerate(obj);
   return obj;
 }

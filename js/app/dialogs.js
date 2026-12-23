@@ -2,7 +2,9 @@
 
 import { S, checkpoint, refresh, setSelection, setDesign, markWelcome, scheduleSave } from './store.js';
 import { h, icon, modal, toast, mm } from './dom.js';
-import { FONTS, loadFont, layoutText, makeText, updateText } from '../core/text.js';
+import { FONTS, loadFont, layoutText, makeText, updateText, makeStitchText, updateStitchText } from '../core/text.js';
+import { STITCH_FONTS, loadStitchFont, layoutStitchText, missingChars, sizeSuits, cutFor } from '../core/stitchfont.js';
+import { columnRuns } from '../core/satin.js';
 import { stitchPreset, newDesign, makePath } from '../core/model.js';
 import { threadHex, threadName } from '../core/threads.js';
 import { makeZip } from '../core/zip.js';
@@ -12,9 +14,11 @@ import { download, canShareFiles, shareFiles } from './io.js';
 import { setTool } from './tools.js';
 
 // ---------------------------------------------------------------- lettering
-const lastText = { fontId: 'poppins', size: 15, style: 'satin' };
+const lastText = { fontId: 'caffeine', size: 15, style: 'satin' };
 const styleOf = (st) => (st.type === 'fill' ? (st.len >= 60 ? 'satin' : 'tatami') : 'outline');
 const styleStitch = (style) => (style === 'satin' ? stitchPreset('satinfill') : style === 'tatami' ? stitchPreset('fill') : stitchPreset('bean'));
+const sizesOf = (def) => def.cuts.map((c) => `${fmt1(c.lo)}–${fmt1(c.hi)} mm`).join(' and ');
+const fmt1 = (v) => (v >= 20 ? String(Math.round(v)) : String(Math.round(v * 2) / 2));
 
 export function textDialog({ x = 0, y = 0, edit = null } = {}) {
   const scale = edit ? Math.sqrt(Math.abs(edit.m[0] * edit.m[3] - edit.m[1] * edit.m[2])) || 1 : 1;
@@ -23,31 +27,58 @@ export function textDialog({ x = 0, y = 0, edit = null } = {}) {
     fontId: edit ? edit.font : lastText.fontId,
     size: edit ? Math.round(edit.size * scale * 10) / 10 : lastText.size,
     spacing: edit ? Math.round(edit.spacing * scale * 10) / 10 : 0,
-    style: edit ? styleOf(edit.stitch) : lastText.style,
+    style: edit && !edit.cols ? styleOf(edit.stitch) : lastText.style,
   };
   const color = edit ? edit.color : S.color;
   let seq = 0;
 
   const area = h('textarea', { placeholder: 'Type your words here', rows: 2, value: st.text, autocapitalize: 'sentences' });
-  const fontSel = h('select', { class: 'select' }, FONTS.map((f) => h('option', { value: f.id, selected: f.id === st.fontId }, f.name)));
-  const size = h('input', { class: 'input', type: 'number', min: 4, max: 120, step: 0.5, value: st.size, inputMode: 'decimal' });
+  const opt = (f) => h('option', { value: f.id, selected: f.id === st.fontId }, f.name);
+  const fontSel = h('select', { class: 'select' },
+    h('optgroup', { label: 'Embroidery fonts (sew best)' }, STITCH_FONTS.map(opt)),
+    h('optgroup', { label: 'Outline fonts (filled in)' }, FONTS.map(opt)));
+  const size = h('input', { class: 'input', type: 'number', min: 3, max: 120, step: 0.5, value: st.size, inputMode: 'decimal' });
   const spacing = h('input', { class: 'input', type: 'number', min: -3, max: 20, step: 0.1, value: st.spacing, inputMode: 'decimal' });
   const cv = h('canvas', { style: { width: '100%', height: '150px', background: S.fabric, borderRadius: '10px', border: '1px solid var(--line)' } });
   const info = h('p', { class: 'note' });
   const seg = h('div', { class: 'seg' });
+  const made = h('p', { class: 'type-hint', style: { margin: 0 } });
+  const styleField = h('div', { class: 'field' }, h('span', null, 'Stitch style'), seg, made);
   const styles = [['satin', 'Satin', 'Long glossy stitches across each letter. Best for most lettering.'], ['tatami', 'Fill stitch', 'Rows of shorter stitches. Best for big, bold letters.'], ['outline', 'Outline only', 'Just the outline of each letter, sewn three times.']];
   const drawSeg = () => seg.replaceChildren(...styles.map(([k, label, title]) => h('button', { class: st.style === k ? 'on' : '', title, onclick: () => { st.style = k; drawSeg(); preview(); } }, label)));
 
-  async function preview() {
-    const my = ++seq;
+  function read() {
     st.text = area.value;
     st.fontId = fontSel.value;
-    st.size = Math.max(4, Math.min(120, parseFloat(size.value) || 15));
+    st.size = Math.max(3, Math.min(120, parseFloat(size.value) || 15));
     st.spacing = Math.max(-3, Math.min(20, parseFloat(spacing.value) || 0));
-    let font;
-    try { font = await loadFont(st.fontId); } catch { info.textContent = 'This font could not be loaded. Check your connection and try again.'; return; }
+    const def = STITCH_FONTS.find((f) => f.id === st.fontId);
+    seg.style.display = def ? 'none' : '';
+    made.style.display = def ? '' : 'none';
+    if (def) made.textContent = `Set by the font: ${def.line ? 'a fine line of running stitches' : 'satin columns that follow each stroke'}. Made for letters ${sizesOf(def)} tall.`;
+    return def;
+  }
+
+  // Lettering in a digitised font: its stitches, for the preview and for the design.
+  async function stitched(def) {
+    const font = await loadStitchFont(def.id, st.size);
+    return { font, cols: layoutStitchText(font, st.text, { size: st.size / scale, spacing: st.spacing / scale }), miss: missingChars(font, st.text) };
+  }
+
+  async function preview() {
+    const my = ++seq;
+    const def = read();
+    let glyphs = [], runs = [], miss = [];
+    try {
+      if (def) {
+        const res = st.text.trim() ? await stitched(def) : null;
+        if (res) { runs = columnRuns(res.cols, [scale, 0, 0, scale, 0, 0]); miss = res.miss; }
+      } else {
+        const font = await loadFont(st.fontId);
+        glyphs = st.text.trim() ? layoutText(font, st.text, { size: st.size, spacing: st.spacing }) : [];
+      }
+    } catch { if (my === seq) info.textContent = 'This font could not be loaded. Check your connection and try again.'; return; }
     if (my !== seq) return;
-    const glyphs = st.text.trim() ? layoutText(font, st.text, { size: st.size, spacing: st.spacing }) : [];
     const r = Math.min(3, window.devicePixelRatio || 1);
     const cw = cv.clientWidth || 500, ch = cv.clientHeight || 150;
     cv.width = cw * r; cv.height = ch * r;
@@ -55,54 +86,78 @@ export function textDialog({ x = 0, y = 0, edit = null } = {}) {
     c.setTransform(r, 0, 0, r, 0, 0);
     c.clearRect(0, 0, cw, ch);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const rings of glyphs) for (const ring of rings) for (const p of ring) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
-    if (!glyphs.length) { info.textContent = 'Height is the height of a capital letter.'; return; }
+    const see = (p) => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); };
+    for (const rings of glyphs) for (const ring of rings) ring.forEach(see);
+    for (const run of runs) run.forEach(see);
+    if (!glyphs.length && !runs.length) {
+      info.textContent = st.text.trim() ? 'This font has none of these characters.' : 'Height is the height of a capital letter.';
+      return;
+    }
     const w = x1 - x0, hgt = y1 - y0;
     const k = Math.min((cw - 30) / w, (ch - 30) / hgt, 1.2);
     c.translate(cw / 2 - ((x0 + x1) / 2) * k, ch / 2 - ((y0 + y1) / 2) * k);
     c.scale(k, k);
     c.fillStyle = threadHex(color);
     c.strokeStyle = threadHex(color);
-    c.lineWidth = 3;
-    for (const rings of glyphs) {
-      c.beginPath();
-      for (const ring of rings) { ring.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.closePath(); }
-      if (st.style === 'outline') c.stroke(); else c.fill('nonzero');
+    if (def) {
+      c.lineWidth = Math.max(2.6, 1 / k);
+      c.lineJoin = 'round';
+      c.lineCap = 'round';
+      for (const run of runs) { c.beginPath(); run.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.stroke(); }
+    } else {
+      c.lineWidth = 3;
+      for (const rings of glyphs) {
+        c.beginPath();
+        for (const ring of rings) { ring.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.closePath(); }
+        if (st.style === 'outline') c.stroke(); else c.fill('nonzero');
+      }
     }
-    const small = st.size < 6 ? ' Letters under 6 mm tall are hard to sew cleanly.' : '';
-    info.textContent = `${mm(w)} × ${mm(hgt)} mm.${small}`;
+    let extra = '';
+    if (def && !sizeSuits(def.id, st.size)) extra = ` This font was digitised for letters ${sizesOf(def)} tall; at ${fmt1(st.size)} mm its columns may sew too ${st.size < cutFor(def.id, st.size).lo ? 'thin' : 'wide'}.`;
+    else if (!def && st.size < 6) extra = ' Letters under 6 mm tall are hard to sew cleanly.';
+    if (miss.length) extra += ` Not in this font, so left out: ${miss.slice(0, 12).join(' ')}`;
+    info.textContent = `${mm(w)} × ${mm(hgt)} mm.${extra}`;
   }
 
   async function apply() {
     await preview();
     if (!st.text.trim()) { toast('Type some text first.'); area.focus(); return; }
+    const def = read();
     let font;
-    try { font = await loadFont(st.fontId); } catch { toast('This font could not be loaded.', 'bad'); return; }
+    try { font = def ? await loadStitchFont(def.id, st.size) : await loadFont(st.fontId); } catch { toast('This font could not be loaded.', 'bad'); return; }
+    const args = { text: st.text, fontId: st.fontId, size: st.size / scale, spacing: st.spacing / scale };
     checkpoint();
     if (edit) {
-      if (styleOf(edit.stitch) !== st.style) {
-        const angle = edit.stitch.angle;
-        edit.stitch = styleStitch(st.style);
-        if (edit.stitch.type === 'fill' && angle !== undefined) edit.stitch.angle = angle;
+      if (def) updateStitchText(edit, font, args);
+      else {
+        if (edit.cols || styleOf(edit.stitch) !== st.style) {
+          const angle = edit.stitch.angle;
+          edit.stitch = styleStitch(st.style);
+          if (edit.stitch.type === 'fill' && angle !== undefined) edit.stitch.angle = angle;
+        }
+        updateText(edit, font, args);
       }
-      updateText(edit, font, { text: st.text, fontId: st.fontId, size: st.size / scale, spacing: st.spacing / scale });
       setSelection([edit.id]);
     } else {
-      const obj = makeText(font, { text: st.text, fontId: st.fontId, size: st.size, spacing: st.spacing, stitch: styleStitch(st.style), color, x, y });
+      const obj = def
+        ? makeStitchText(font, { ...args, color, x, y })
+        : makeText(font, { ...args, stitch: styleStitch(st.style), color, x, y });
       S.design.objects.push(obj);
       setSelection([obj.id]);
       Object.assign(lastText, { fontId: st.fontId, size: st.size, style: st.style });
     }
     dlg.close();
     setTool('select');
-    if (!S.design.objects.find((o) => S.sel.includes(o.id)).stitches.length) toast('These letters are too small or thin to fill. Try a bigger size or the Outline style.', 'bad');
+    if (!S.design.objects.find((o) => S.sel.includes(o.id)).stitches.length) {
+      toast(def ? 'This font has none of these characters. Try another font.' : 'These letters are too small or thin to fill. Try a bigger size or the Outline style.', 'bad');
+    }
   }
 
   const body = [
     h('label', { class: 'field' }, h('span', null, 'Text (press Enter for a new line)'), area),
     h('div', { class: 'grid2' },
       h('label', { class: 'field' }, h('span', null, 'Font'), fontSel),
-      h('div', { class: 'field' }, h('span', null, 'Stitch style'), seg)),
+      styleField),
     h('div', { class: 'grid2' },
       h('label', { class: 'field' }, h('span', null, 'Letter height (mm)'), size),
       h('label', { class: 'field' }, h('span', null, 'Extra space between letters (mm)'), spacing)),
@@ -157,6 +212,7 @@ function printGuide(design, plan, opts) {
       ? [h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle. Top is the end farthest from you (on screen it was the right-hand end of the hoop).'),
         h('li', null, 'The design was made with the hoop on its side, so the files are turned a quarter turn to match the machine: the left side of your design is at the Bottom end of the hoop. The pictures show the hoop upright, as it sits on the machine.')]
       : h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle, with the hoop seen as on screen. Top is the end farthest from you.'),
+    h('li', null, 'In the pictures, the grey bar with round pegs is the side of the hoop that clips onto the machine.'),
     h('li', null, 'Do not move, rotate or resize the pattern on the machine screen.'),
     opts.tacks
       ? h('li', null, 'Each file starts with two tiny positioning tacks in opposite corners. The machine stops after them: snip the thread between the two tacks and press start again. Pick the tacks out at the end.')
@@ -328,7 +384,7 @@ function helpBody() {
     h('h4', { style: { marginTop: 0 } }, 'Making a design'),
     h('ul', null,
       h('li', null, h('b', null, 'Line, Fill, Draw, Box, Oval'), ' draw shapes that are turned into stitches straight away. Change the stitch type, density, angle and thread colour in the panel on the right.'),
-      h('li', null, h('b', null, 'Text'), ' adds lettering in seven fonts.'),
+      h('li', null, h('b', null, 'Text'), ' adds lettering. The ', h('b', null, 'embroidery fonts'), ' were digitised by hand for embroidery: every letter is sewn as satin columns that follow its strokes, with underlay, so they sew much cleaner than ordinary fonts. Each one is made for a range of letter heights, shown under the font list. The ', h('b', null, 'outline fonts'), ' are ordinary type whose letter shapes are filled with stitches.'),
       h('li', null, h('b', null, 'File → Import'), ' opens PES and DST embroidery files and SVG artwork (turned into shapes).'),
       h('li', null, 'Parts are sewn in the order of the ', h('b', null, 'Sew order'), ' list. Use the arrows there to change it.'),
       h('li', null, h('b', null, 'Preview'), ' plays the stitch-out so you can watch how it will sew.')),
@@ -353,8 +409,9 @@ function helpBody() {
     h('h4', null, 'The multi-position hoop (SA434 / EF71)'),
     h('ul', null,
       h('li', null, 'The hoop is 100 × 172 mm, but the machine sews 100 × 100 mm at a time. The hoop clips on in three positions: ', h('span', { class: 'pos-tag top' }, 'Top'), ' ', h('span', { class: 'pos-tag middle' }, 'Middle'), ' ', h('span', { class: 'pos-tag bottom' }, 'Bottom'), ', shown by the brackets next to the hoop.'),
+      h('li', null, 'The grey bar with round pegs marked ', h('b', null, 'Machine side'), ' is the side of the hoop that clips onto the machine’s embroidery arm: the left side of the upright hoop. Use it to see which way round your design sits on the real hoop.'),
       h('li', null, h('b', null, 'Export PES'), ' splits the design into one file per position and tells you the order. Parts too tall for one position are divided where two positions overlap.'),
-      h('li', null, h('b', null, 'Portrait or landscape: '), 'for a design that is wider than it is tall, set ', h('b', null, 'Hoop view'), ' to Landscape in the Design panel (or View → Lay the hoop on its side). The hoop is then drawn lying down, with its Top end on the right, and you draw the design the right way up. Export turns the files a quarter turn to match the machine, so the left side of your design ends up at the Bottom end of the hoop.'),
+      h('li', null, h('b', null, 'Portrait or landscape: '), 'for a design that is wider than it is tall, set ', h('b', null, 'Hoop view'), ' to Landscape in the Design panel (or View → Lay the hoop on its side). The hoop is then drawn lying down, with its Top end on the right and its machine side at the top of the screen, and you draw the design the right way up. Export turns the files a quarter turn to match the machine, so the left side of your design ends up at the Bottom end of the hoop.'),
       h('li', null, 'Hoop the fabric once. Sew the first file, move the hoop to the next position on the machine (do not unhoop the fabric), then sew the next file.'),
       h('li', null, 'Each file begins with two tiny ', h('b', null, 'positioning tacks'), ' in opposite corners. The machine centres every file it loads; the tacks make each file exactly the same size so the sections land in the right place. The machine stops after them so you can snip the thread between the two. Do not move or resize the pattern on the machine screen.'),
       h('li', null, 'Sew a test on scrap fabric the first time. If sections are slightly apart or overlapping, adjust “Distance between positions” under Hoop fine-tuning in the export window.')),

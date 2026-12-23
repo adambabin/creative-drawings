@@ -10,10 +10,15 @@ Nothing is uploaded anywhere: designs stay in the browser (autosaved) and in the
 
 ## What it does
 
-- **Draw**: lines, filled shapes, freehand, boxes, ovals and lettering (7 bundled fonts). Shapes
+- **Draw**: lines, filled shapes, freehand, boxes, ovals and lettering. Shapes
   become stitches immediately. Shapes are filled with a **fill stitch** (rows of short stitches)
   or **satin** (long glossy stitches from edge to edge), or outlined with a running stitch, a
   triple stitch or a satin column, with underlay, pull compensation and tie-in / tie-off stitches.
+- **Lettering**: ten digitised **embroidery fonts** (sans, serif, capitals, scripts, handwriting,
+  and a tiny one for small print), in which every letter is sewn as satin columns that follow its
+  strokes, with underlay. Several come in a second cut made for small letters, picked
+  automatically from the letter height. Seven ordinary outline fonts can be filled with stitches
+  too.
 - **Trace a picture**: a PNG or JPEG is turned into stitched parts automatically. Thin strokes
   become centre-line stitching that is sewn without jumps where lines meet, solid areas become
   filled shapes, and each colour is matched to the closest thread. Choose the number of colours,
@@ -33,6 +38,10 @@ Nothing is uploaded anywhere: designs stay in the browser (autosaved) and in the
 The machine can only sew 100 × 100 mm at a time. The hoop attaches in three positions (Top, Middle,
 Bottom), each putting a different 100 × 100 mm window of the hoop under the needle; the windows
 are 36 mm apart.
+
+On screen, the grey bar with round pegs marked **Machine side** is the side of the hoop that clips
+onto the machine's embroidery arm (the left side of the upright hoop), so you can see which way
+round the design sits on the real hoop.
 
 When you export, the app:
 
@@ -102,7 +111,12 @@ npm test          # unit tests (Node 20+)
 ## Credits and licences
 
 - PES / PEC file layout follows the open-source [pyembroidery](https://github.com/EmbroidePy/pyembroidery) library (MIT).
-- Lettering uses [opentype.js](https://opentype.js.org/) (MIT, `vendor/opentype.LICENSE`) and seven
+- The embroidery fonts come from the [Ink/Stitch embroidery font library](https://github.com/inkstitch/embroidery-fonts)
+  and are bundled unchanged, each with its licence: Caffeine, Barstitch Bold, Caesarus SC, Chicken
+  Little, Pacificlo, Stebor, Sacramarif, Chicken Scratch and Glacial Tiny under the SIL Open Font
+  License 1.1, and DejaVu Serif under CC BY-SA 4.0. Their authors and the typefaces they are based
+  on are listed in [`fonts/stitch/README.md`](fonts/stitch/README.md).
+- The outline fonts use [opentype.js](https://opentype.js.org/) (MIT, `vendor/opentype.LICENSE`) and seven
   fonts under the SIL Open Font License (`fonts/OFL.txt`).
 
 Split Stitch Studio is an independent project and is not affiliated with Brother Industries or any

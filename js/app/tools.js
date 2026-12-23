@@ -58,7 +58,7 @@ export function hintText() {
   if (S.tool === 'node') {
     const o = single();
     if (!o) return 'Click a shape to edit its outline points.';
-    if (o.kind === 'text') return 'Lettering has no outline points. Use “Convert to shape” in the panel to reshape it.';
+    if (o.kind === 'text') return o.cols ? 'Lettering in an embroidery font has no outline points. Use the Stitches tool to move single stitches.' : 'Lettering has no outline points. Use “Convert to shape” in the panel to reshape it.';
     if (o.kind === 'stitches') return 'This part is made of plain stitches. Use the Stitches tool to edit it.';
   }
   return t ? t.hint : '';

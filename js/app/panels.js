@@ -73,7 +73,9 @@ const TYPE_HINT = {
   bean: 'Each stitch is sewn three times, for a bolder line.',
   satin: 'A zigzag column that follows the outline. Set how wide it is below.',
 };
-const canFill = (o) => o.kind === 'text' || (o.kind === 'path' && (o.paths.some((p) => p.closed) || o.stitch.type === 'fill'));
+// lettering in a digitised embroidery font: the font decides the stitches, so it has no stitch types to choose from
+const isDigitised = (o) => o.kind === 'text' && !!o.cols;
+const canFill = (o) => (o.kind === 'text' && !o.cols) || (o.kind === 'path' && (o.paths.some((p) => p.closed) || o.stitch.type === 'fill'));
 
 // Switch stitch settings `st` to one of the five types, keeping what still makes sense.
 function setType(st, k, autoAngle) {
@@ -115,6 +117,22 @@ function stitchEditor(st, apply, begin, rerender, opts = {}) {
       : slider({ label: 'Stitch length', value: st.len, min: 1.5, max: 5.9, step: 0.1, onInput: set('len'), onBegin: begin }));
     rows.push(slider({ label: 'Pull comp.', value: st.pull ?? 0, min: 0, max: 1, step: 0.05, onInput: set('pull'), onBegin: begin, title: 'Sews slightly past the outline to make up for the fabric pulling in.' }));
     rows.push(check('Underlay', st.underlay, (v) => { begin(); st.underlay = v; apply(); refresh(); }, 'A light layer sewn first, across the fill direction.'));
+  }
+  rows.push(check('Tie in / off', st.locks !== false, (v) => { begin(); st.locks = v; apply(); refresh(); }, 'Tiny locking stitches at the start and end so the thread cannot pull out.'));
+  return rows;
+}
+
+// Settings of lettering in a digitised embroidery font.
+function letteringEditor(o, apply, begin) {
+  const st = o.stitch;
+  const satin = o.cols.p.find((p) => p.zs);
+  const rows = [h('p', { class: 'type-hint' }, satin
+    ? 'Digitised lettering: every letter is sewn as satin columns that follow its strokes, the way the font’s maker drew them.'
+    : 'Digitised lettering: every letter is sewn as a fine line of running stitches.')];
+  if (satin) {
+    rows.push(slider({ label: 'Density', value: st.spacing || satin.zs, min: 0.25, max: 1, step: 0.05, onInput: (v) => { st.spacing = v; apply(); }, onBegin: begin, title: 'Gap between stitches. Smaller = denser. The font’s own setting is the starting point.' }));
+    rows.push(slider({ label: 'Widen', value: st.pull || 0, min: 0, max: 0.6, step: 0.05, onInput: (v) => { st.pull = v; apply(); }, onBegin: begin, title: 'Makes every column a little wider on both sides, on top of what the font already adds. Use it on stretchy or fluffy fabric that swallows the stitches.' }));
+    rows.push(check('Underlay', st.underlay !== false, (v) => { begin(); st.underlay = v; apply(); refresh(); }, 'The stitches sewn first, under the satin, that hold the fabric and lift the lettering.'));
   }
   rows.push(check('Tie in / off', st.locks !== false, (v) => { begin(); st.locks = v; apply(); refresh(); }, 'Tiny locking stitches at the start and end so the thread cannot pull out.'));
   return rows;
@@ -212,7 +230,8 @@ function objectPanel(o) {
       rows.push(h('div', { class: 'callout' }, 'Stitches in this part were edited by hand. Changing the settings below re-creates them from the shape. ',
         h('button', { class: 'btn outline small', style: { marginTop: '6px' }, onclick: () => { checkpoint(); regenerate(o); refresh(); } }, 'Re-create stitches now')));
     }
-    rows.push(...stitchEditor(o.stitch, apply, begin, rerender, { fill: canFill(o), autoAngle: () => satinAngle(o) }));
+    if (isDigitised(o)) rows.push(...letteringEditor(o, apply, begin));
+    else rows.push(...stitchEditor(o.stitch, apply, begin, rerender, { fill: canFill(o), autoAngle: () => satinAngle(o) }));
   }
   if (o.kind === 'path') {
     rows.push(check('Smooth curves', o.smooth, (v) => { checkpoint(); o.smooth = v; regenerate(o); refresh(); }, 'Round the corners into flowing curves.'));
@@ -223,7 +242,7 @@ function objectPanel(o) {
     o.kind === 'text' ? btn('Edit text…', () => openText({ edit: o }), { icon: 'text' }) : null,
     btn('Edit stitches', () => T.setTool('stitch'), { icon: 'stitch', title: 'Move, add or delete individual stitches' }),
     o.kind === 'path' ? btn('Reshape', () => T.setTool('node'), { icon: 'node' }) : null,
-    o.kind === 'text' ? btn('Convert to shape', () => { checkpoint(); const i = S.design.objects.indexOf(o); S.design.objects[i] = textToPath(o); refresh(); }, { title: 'Turn the letters into plain shapes so their outlines can be reshaped' }) : null,
+    o.kind === 'text' && !o.cols ? btn('Convert to shape', () => { checkpoint(); const i = S.design.objects.indexOf(o); S.design.objects[i] = textToPath(o); refresh(); }, { title: 'Turn the letters into plain shapes so their outlines can be reshaped' }) : null,
     o.kind !== 'stitches' && o.stitch.type === 'fill' ? btn('Add outline', () => addOutline(o), { title: 'Add a matching outline on top of this fill' }) : null,
     o.kind === 'stitches' && objectRuns(o).length > 1 ? btn('Break apart', () => breakApart(o), { title: 'Split into separate parts wherever the thread jumps' }) : null,
     btn('Duplicate', () => T.duplicateSelection(), { icon: 'copy' }),
@@ -236,7 +255,7 @@ function objectPanel(o) {
 }
 
 function multiPanel(objs) {
-  const shapes = objs.filter((o) => o.kind !== 'stitches');
+  const shapes = objs.filter((o) => o.kind !== 'stitches' && !isDigitised(o));
   const fillable = shapes.filter(canFill);
   const keys = new Set(shapes.map((o) => typeKey(o.stitch)));
   const now = keys.size === 1 ? [...keys][0] : null;
@@ -334,9 +353,10 @@ function stitchPanel(o) {
 function nodePanel(o) {
   if (o.kind !== 'path') {
     return h('div', { class: 'panel' }, h('h3', null, 'Reshape'),
-      h('p', { class: 'note' }, o.kind === 'text' ? 'Lettering keeps its letter shapes. Convert it to a shape to move its outline points.' : 'This part is plain stitches (imported or hand-placed). Use the Stitches tool to edit it.'),
+      h('p', { class: 'note' }, isDigitised(o) ? 'Lettering in an embroidery font is made of stitch columns, not outlines. Use “Edit text…” to change it, or the Stitches tool to move single stitches.'
+        : o.kind === 'text' ? 'Lettering keeps its letter shapes. Convert it to a shape to move its outline points.' : 'This part is plain stitches (imported or hand-placed). Use the Stitches tool to edit it.'),
       h('div', { class: 'btn-row' },
-        o.kind === 'text' ? btn('Convert to shape', () => { checkpoint(); const i = S.design.objects.indexOf(o); S.design.objects[i] = textToPath(o); refresh(); }) : null,
+        o.kind === 'text' && !o.cols ? btn('Convert to shape', () => { checkpoint(); const i = S.design.objects.indexOf(o); S.design.objects[i] = textToPath(o); refresh(); }) : null,
         btn('Edit stitches', () => T.setTool('stitch'), { icon: 'stitch' })));
   }
   return h('div', { class: 'panel' }, h('h3', null, 'Reshape'),
@@ -365,7 +385,7 @@ function designPanel() {
       h('div', { class: 'row' }, h('label', null, 'Name'), name),
       h('div', { class: 'row' }, h('label', null, 'Hoop'), h('div', { class: 'grow' }, hoop)),
       turnSeg ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Hoop view'), h('div', { class: 'grow' }, turnSeg)) : null,
-      g.turned ? h('p', { class: 'type-hint' }, 'The hoop is lying on its side: its top end is on the right. Draw your design the right way up; the PES files are turned to match the machine when you export.') : null,
+      g.turned ? h('p', { class: 'type-hint' }, 'The hoop is lying on its side: its top end is on the right, and the side that clips onto the machine is at the top. Draw your design the right way up; the PES files are turned to match the machine when you export.') : null,
       h('dl', { class: 'kv', style: { marginTop: '10px' } },
         h('dt', null, 'Stitch area'), h('dd', null, `${mm(g.area.x1 - g.area.x0, 0)} × ${mm(g.area.y1 - g.area.y0, 0)} mm`),
         h('dt', null, 'Design size'), h('dd', null, st.bbox ? `${mm(st.width)} × ${mm(st.height)} mm` : '—'),
@@ -382,7 +402,8 @@ function designPanel() {
       h('p', { class: 'note' }, 'The picture itself is not stitched. Auto-trace turns it into stitches, or draw over it by hand.')) : null,
     !d.objects.length ? h('div', { class: 'panel' }, h('h3', null, 'Getting started'),
       h('p', { class: 'note' }, 'Pick a drawing tool on the left (Line, Fill, Box, Oval, Text…) and draw inside the hoop, or use Import to open a PES, DST or SVG file.'),
-      h('p', { class: 'note' }, 'The coloured brackets beside the hoop show the three positions of the multi-position hoop. When you export, the design is split into one PES file per position.')) : null,
+      h('p', { class: 'note' }, 'The grey bar marked “Machine side” is the side of the hoop that clips onto the machine.'),
+      g.hoop.multi ? h('p', { class: 'note' }, 'The coloured brackets beside the hoop show the three positions of the multi-position hoop. When you export, the design is split into one PES file per position.') : null) : null,
   ];
 }
 

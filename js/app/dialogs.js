@@ -8,7 +8,7 @@ import { columnRuns } from '../core/satin.js';
 import { stitchPreset, newDesign, makePath } from '../core/model.js';
 import { threadHex, threadName } from '../core/threads.js';
 import { makeZip } from '../core/zip.js';
-import { planExport, guideText, threadList, safeName } from './exporting.js';
+import { planExport, guideText, threadList, safeName, turnNote } from './exporting.js';
 import { drawPreview, fitView } from './render.js';
 import { download, canShareFiles, shareFiles } from './io.js';
 import { setTool } from './tools.js';
@@ -208,9 +208,9 @@ function printGuide(design, plan, opts) {
       h('ol', null, threadList(f).map((t) => h('li', null, t))))));
   const intro = plan.multi ? h('ul', null,
     h('li', null, 'Hoop the fabric once, with stabiliser, and leave it in the hoop until every file is sewn. Between files only the hoop moves to another position on the machine.'),
-    plan.turned
-      ? [h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle. Top is the end farthest from you (on screen it was the right-hand end of the hoop).'),
-        h('li', null, 'The design was made with the hoop on its side, so the files are turned a quarter turn to match the machine: the left side of your design is at the Bottom end of the hoop. The pictures show the hoop upright, as it sits on the machine.')]
+    turnNote(plan.turn)
+      ? [h('li', null, `Top / Middle / Bottom say which part of the hoop is under the needle. Top is the end farthest from you (on screen it was the ${turnNote(plan.turn).end} of the hoop).`),
+        h('li', null, `The design was made with the hoop turned on screen, so the files are turned ${turnNote(plan.turn).by} to match the machine: ${turnNote(plan.turn).sits}. The pictures show the hoop upright, as it sits on the machine.`)]
       : h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle, with the hoop seen as on screen. Top is the end farthest from you.'),
     h('li', null, 'In the pictures, the grey bar with round pegs is the side of the hoop that clips onto the machine.'),
     h('li', null, 'Do not move, rotate or resize the pattern on the machine screen.'),
@@ -286,7 +286,7 @@ export function exportDialog() {
             ? h('span', null, h('b', null, `Everything fits in one hoop position (${route}). `), 'One file, no hoop moves.')
             : h('span', null, h('b', null, `${n} files, sewn in this order: ${route}. `), 'Hoop the fabric once; between files only the hoop moves on the machine.'),
           plan.cutCount ? h('div', { style: { marginTop: '4px' } }, `${plan.cutCount} long part${plan.cutCount === 1 ? ' is' : 's are'} divided between two positions. The pieces meet where the positions overlap.`) : null,
-          plan.turned ? h('div', { style: { marginTop: '4px' } }, 'You drew this with the hoop on its side, so the files are turned a quarter turn to match the machine. The pictures below show the hoop upright, as it sits on the machine: the left side of your design is at the bottom.') : null,
+          turnNote(plan.turn) ? h('div', { style: { marginTop: '4px' } }, `You drew this with the hoop turned on screen, so the files are turned ${turnNote(plan.turn).by} to match the machine. The pictures below show the hoop upright, as it sits on the machine: ${turnNote(plan.turn).sits}.`) : null,
           plan.forcedOrder ? h('div', { style: { marginTop: '4px' } }, 'This design has a great many separate pieces, so it is exported in its exact sewing order.') : null));
       }
 
@@ -409,9 +409,10 @@ function helpBody() {
     h('h4', null, 'The multi-position hoop (SA434 / EF71)'),
     h('ul', null,
       h('li', null, 'The hoop is 100 × 172 mm, but the machine sews 100 × 100 mm at a time. The hoop clips on in three positions: ', h('span', { class: 'pos-tag top' }, 'Top'), ' ', h('span', { class: 'pos-tag middle' }, 'Middle'), ' ', h('span', { class: 'pos-tag bottom' }, 'Bottom'), ', shown by the brackets next to the hoop.'),
-      h('li', null, 'The grey bar with round pegs marked ', h('b', null, 'Machine side'), ' is the side of the hoop that clips onto the machine’s embroidery arm: the left side of the upright hoop. Use it to see which way round your design sits on the real hoop.'),
+      h('li', null, 'The grey bar with round pegs marked ', h('b', null, 'Machine side'), ' is the side of the hoop that clips onto the machine’s embroidery arm: the left side of the upright hoop. Use it to see which way round your design sits on the real hoop, and choose where it is on screen with Machine side in the Design panel.'),
       h('li', null, h('b', null, 'Export PES'), ' splits the design into one file per position and tells you the order. Parts too tall for one position are divided where two positions overlap.'),
-      h('li', null, h('b', null, 'Portrait or landscape: '), 'for a design that is wider than it is tall, set ', h('b', null, 'Hoop view'), ' to Landscape in the Design panel (or View → Lay the hoop on its side). The hoop is then drawn lying down, with its Top end on the right and its machine side at the top of the screen, and you draw the design the right way up. Export turns the files a quarter turn to match the machine, so the left side of your design ends up at the Bottom end of the hoop.'),
+      h('li', null, h('b', null, 'Portrait or landscape: '), 'for a design that is wider than it is tall, set ', h('b', null, 'Hoop view'), ' to Landscape in the Design panel. The hoop is then drawn lying down and you draw the design the right way up.'),
+      h('li', null, h('b', null, 'Which way round: '), 'the hoop goes onto different things in different ways, so ', h('b', null, 'Machine side'), ' in the Design panel lets you look at it from all four sides: Left (as it sits on the machine), Top, Right or Bottom. View → Turn the hoop a quarter turn steps through them. Pick the one where your design reads the right way up. Your drawing stays as it is on screen when the hoop turns; tap ', h('b', null, 'Turn the design too'), ' in the message if it should turn with the hoop. Export turns the files back to match the machine and tells you how the design sits on the real hoop.'),
       h('li', null, 'Hoop the fabric once. Sew the first file, move the hoop to the next position on the machine (do not unhoop the fabric), then sew the next file.'),
       h('li', null, 'Each file begins with two tiny ', h('b', null, 'positioning tacks'), ' in opposite corners. The machine centres every file it loads; the tacks make each file exactly the same size so the sections land in the right place. The machine stops after them so you can snip the thread between the two. Do not move or resize the pattern on the machine screen.'),
       h('li', null, 'Sew a test on scrap fabric the first time. If sections are slightly apart or overlapping, adjust “Distance between positions” under Hoop fine-tuning in the export window.')),

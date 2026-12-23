@@ -44,17 +44,17 @@ export const toScreen = (p) => ({ x: S.view.ox + p.x * S.view.zoom, y: S.view.oy
 export const toWorld = (x, y) => ({ x: (x - S.view.ox) / S.view.zoom, y: (y - S.view.oy) / S.view.zoom });
 export const geom = () => hoopGeometry(S.design.hoop, { spacing: S.design.spacing, margin: S.design.margin, turned: S.design.turn });
 
-// distance between the position brackets drawn left of a multi-position hoop (design units)
+// distance between the position brackets drawn beside a multi-position hoop (design units)
 const bracketStep = (z) => Math.max(62, 27 / z);
-// The side of the hoop that clips onto the machine is drawn as a bar with round pegs: on the left
-// of an upright hoop, on top of one lying on its side. Its width, and the gap before the brackets:
+// The side of the hoop that clips onto the machine is drawn as a bar with round pegs, on the side
+// of the screen the hoop is turned to (geom().side). Its width, and the gap before the brackets:
 const mountW = (z) => Math.max(72, 18 / z);
 const mountGap = (z) => Math.max(40, 10 / z);
 
 export function fitView() {
   const g = geom();
-  // room for the hoop frame, the machine-side bar and the position brackets (left of an upright
-  // hoop, above one lying on its side) and the hint bubble on top
+  // room for the hoop frame, the machine-side bar and the position brackets beyond it (on the
+  // side of the hoop where the machine side is), and the hint bubble on top
   const frame = 110, top = 46;
   const ow = g.outer.x1 - g.outer.x0, oh = g.outer.y1 - g.outer.y0;
   let z = 0.3, extra = 0;
@@ -63,11 +63,14 @@ export function fitView() {
     const ew = g.turned ? 0 : extra, eh = g.turned ? extra : 0;
     z = Math.max(0.03, Math.min((W - 16) / (ow + frame * 2 + ew), (H - top - 16) / (oh + frame * 2 + eh)));
   }
+  // the extra room is on one side only, so the hoop sits off centre by half of it
+  const sx = { left: 1, right: -1 }[g.side] || 0, sy = { top: 1, bottom: -1 }[g.side] || 0;
   S.view.zoom = z;
-  S.view.ox = W / 2 + (g.turned ? 0 : (extra / 2) * z);
-  S.view.oy = top + (H - top) / 2 - 4 + (g.turned ? (extra / 2) * z : 0);
+  S.view.ox = W / 2 + sx * (extra / 2) * z;
+  S.view.oy = top + (H - top) / 2 - 4 + sy * (extra / 2) * z;
   fitted = { zoom: S.view.zoom, ox: S.view.ox, oy: S.view.oy };
 }
+
 export function zoomAt(sx, sy, factor) {
   const z = Math.max(0.03, Math.min(40, S.view.zoom * factor));
   const w = toWorld(sx, sy);
@@ -143,26 +146,29 @@ function roundRect(x, y, w, h, r) {
 }
 
 // ---------------------------------------------------------------- hoop
-// The bar that stands for the hoop's mount, with its label.
+// The bar that stands for the hoop's mount, with its label. It is on the side of the hoop that
+// g.side names; `sign` says which way is outwards on that side.
 function drawMount(g) {
   const z = S.view.zoom, o = g.outer;
   const w = mountW(z), r = Math.min(w * 0.3, 30);
+  const across = g.side === 'top' || g.side === 'bottom'; // the bar runs left-right
+  const sign = g.side === 'left' || g.side === 'top' ? -1 : 1;
   // along the straight part of the frame's side; it tucks a little way under the frame
-  const a0 = (g.turned ? o.x0 : o.y0) + 70, a1 = (g.turned ? o.x1 : o.y1) - 70;
-  const edge = (g.turned ? o.y0 : o.x0) - 95;
-  const bar = (b0, b1) => (g.turned ? roundRect(b0, edge - w, b1 - b0, w + 30, w * 0.3) : roundRect(edge - w, b0, w + 30, b1 - b0, w * 0.3));
+  const a0 = (across ? o.x0 : o.y0) + 70, a1 = (across ? o.x1 : o.y1) - 70;
+  const edge = { left: o.x0 - 95, right: o.x1 + 95, top: o.y0 - 95, bottom: o.y1 + 95 }[g.side];
+  const lo = Math.min(edge + sign * w, edge - sign * 30), depth = w + 30;
   ctx.fillStyle = '#8d8a84';
-  bar(a0, a1);
+  if (across) roundRect(a0, lo, a1 - a0, depth, w * 0.3); else roundRect(lo, a0, depth, a1 - a0, w * 0.3);
   ctx.fill();
   ctx.strokeStyle = '#6f6c66';
   ctx.lineWidth = 1.5 / z;
   ctx.stroke();
   // round pegs, in pairs towards both ends
-  const mid = edge - w / 2, len = a1 - a0;
+  const mid = edge + (sign * w) / 2, len = a1 - a0;
   for (const t of [0.07, 0.19, 0.81, 0.93]) {
     const at = a0 + len * t;
     ctx.beginPath();
-    if (g.turned) ctx.arc(at, mid, r, 0, Math.PI * 2); else ctx.arc(mid, at, r, 0, Math.PI * 2);
+    if (across) ctx.arc(at, mid, r, 0, Math.PI * 2); else ctx.arc(mid, at, r, 0, Math.PI * 2);
     ctx.fillStyle = '#e9e6df';
     ctx.fill();
     ctx.strokeStyle = '#5d5a55';
@@ -171,11 +177,11 @@ function drawMount(g) {
   }
   // label (screen-space text so it stays readable), in the middle of the bar
   if (len * z < 130) return;
-  const p = g.turned ? toScreenLocal((a0 + a1) / 2, mid) : toScreenLocal(mid, (a0 + a1) / 2);
+  const p = across ? toScreenLocal((a0 + a1) / 2, mid) : toScreenLocal(mid, (a0 + a1) / 2);
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.translate(p.x, p.y);
-  if (!g.turned) ctx.rotate(-Math.PI / 2);
+  if (!across) ctx.rotate(-Math.PI / 2);
   ctx.font = '700 10px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -254,34 +260,36 @@ function drawHoop(g) {
       }
       ctx.stroke();
       ctx.setLineDash([]);
-      // bracket + label: left of an upright hoop, above one lying on its side, beyond the machine-side bar
+      // bracket + label: beyond the machine-side bar, on the same side of the hoop
       const off = 95 + mountW(z) + mountGap(z) + i * bracketStep(z);
-      const bx = o.x0 - off, by = o.y0 - off;
+      const sign = g.side === 'left' || g.side === 'top' ? -1 : 1; // outwards
+      const at = { left: o.x0 - off, right: o.x1 + off, top: o.y0 - off, bottom: o.y1 + off }[g.side];
+      const tick = -sign * 26; // the bracket's ends point back at the hoop
       ctx.lineWidth = 5 / z;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      if (g.turned) { ctx.moveTo(f.x0 + 8, by); ctx.lineTo(f.x1 - 8, by); }
-      else { ctx.moveTo(bx, f.y0 + 8); ctx.lineTo(bx, f.y1 - 8); }
+      if (g.turned) { ctx.moveTo(f.x0 + 8, at); ctx.lineTo(f.x1 - 8, at); }
+      else { ctx.moveTo(at, f.y0 + 8); ctx.lineTo(at, f.y1 - 8); }
       ctx.stroke();
       ctx.lineWidth = 1.6 / z;
       ctx.beginPath();
       if (g.turned) {
-        ctx.moveTo(f.x0 + 8, by); ctx.lineTo(f.x0 + 8, by + 26);
-        ctx.moveTo(f.x1 - 8, by); ctx.lineTo(f.x1 - 8, by + 26);
+        ctx.moveTo(f.x0 + 8, at); ctx.lineTo(f.x0 + 8, at + tick);
+        ctx.moveTo(f.x1 - 8, at); ctx.lineTo(f.x1 - 8, at + tick);
       } else {
-        ctx.moveTo(bx, f.y0 + 8); ctx.lineTo(bx + 26, f.y0 + 8);
-        ctx.moveTo(bx, f.y1 - 8); ctx.lineTo(bx + 26, f.y1 - 8);
+        ctx.moveTo(at, f.y0 + 8); ctx.lineTo(at + tick, f.y0 + 8);
+        ctx.moveTo(at, f.y1 - 8); ctx.lineTo(at + tick, f.y1 - 8);
       }
       ctx.stroke();
-      // label (screen-space text so it stays readable)
-      const p = g.turned ? toScreenLocal(f.cx, by) : toScreenLocal(bx, f.cy);
+      // label (screen-space text so it stays readable), on the outer side of the bracket
+      const p = g.turned ? toScreenLocal(f.cx, at) : toScreenLocal(at, f.cy);
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (g.turned) ctx.translate(p.x, p.y - 9);
-      else { ctx.translate(p.x - 9, p.y); ctx.rotate(-Math.PI / 2); }
+      if (g.turned) ctx.translate(p.x, p.y + sign * 9);
+      else { ctx.translate(p.x + sign * 9, p.y); ctx.rotate(-Math.PI / 2); }
       ctx.font = '600 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
+      ctx.textBaseline = sign < 0 ? 'bottom' : 'top';
       ctx.fillStyle = col;
       if (z > 0.12) ctx.fillText(f.label.toUpperCase(), 0, 0);
       ctx.restore();

@@ -6,7 +6,7 @@ import { THREADS, threadHex, threadName } from '../core/threads.js';
 import { DEFAULTS } from '../core/stitchgen.js';
 import { regenerate, transformObject, objectBBox, cloneObject, textToPath, objectRuns, makeStitches, designStats, satinAngle } from '../core/model.js';
 import { translateM, scaleM, rotateM } from '../core/geom.js';
-import { HOOPS, canTurn } from '../core/hoops.js';
+import { HOOPS, turnOf, MACHINE_SIDE } from '../core/hoops.js';
 import { geom, fitView, outOfHoop } from './render.js';
 import * as T from './tools.js';
 import { traceDialog } from './tracing.js';
@@ -142,30 +142,43 @@ const btn = (label, onclick, opts = {}) =>
   h('button', { class: `btn outline small ${opts.cls || ''}`, onclick, title: opts.title || null, disabled: opts.disabled || null }, opts.icon ? icon(opts.icon) : null, label);
 
 // ---------------------------------------------------------------- hoop direction
-// Lay the multi-position hoop on its side (landscape) or stand it up again (portrait). The drawing stays the way it
-// looks on screen and the hoop turns around it; the export turns the stitches back to how the machine holds the hoop.
-export function turnHoop(turned) {
+// Look at the hoop from another side (see hoops.js: 0 = machine side on the left, 1 = on top, 2 = on the right,
+// 3 = at the bottom). The drawing stays the way it looks on screen and the hoop turns under it; the export turns the
+// stitches back to how the machine holds the hoop.
+// Several turns in a row count as one: "Turn the design too" then turns the design all the way from where the hoop
+// was when the first of them was made.
+let turnedFrom = null, turnedTimer = 0;
+export function turnHoop(turn) {
   const d = S.design;
-  turned = !!turned;
-  if (!canTurn(d.hoop) || !!d.turn === turned) return;
+  const from = turnOf(d.turn);
+  turn = turnOf(turn);
+  if (from === turn) return;
   const before = outOfHoop().length;
   checkpoint();
-  d.turn = turned;
+  d.turn = turn;
   fitView();
   refresh();
   const out = outOfHoop().length;
-  if (out > before) {
-    toast(`The hoop is now ${turned ? 'on its side' : 'upright'}, and ${out === 1 ? '1 part does' : `${out} parts do`} not fit it this way.`, '',
-      { label: 'Turn the design too', run: () => turnDesign(turned ? 1 : -1) });
-  } else {
-    toast(turned ? 'Hoop on its side. Draw the design the way you want to read it.' : 'Hoop upright.');
+  const where = { left: 'on the left', top: 'at the top', right: 'on the right', bottom: 'at the bottom' }[MACHINE_SIDE[turn]];
+  if (turnedFrom === null) turnedFrom = from;
+  clearTimeout(turnedTimer);
+  turnedTimer = setTimeout(() => { turnedFrom = null; }, 9000); // as long as the message stays
+  const quarters = (turn - turnedFrom + 4) % 4;
+  if (!d.objects.length || !quarters) {
+    turnedFrom = null;
+    toast(d.objects.length ? `Machine side ${where}.` : `Machine side ${where}. Draw the design the way you want to read it.`, '', null, 'hoop-turn');
+    return;
   }
+  // the design can follow the hoop: turn it as far, and the same way, as the hoop turned on screen
+  const follow = { label: 'Turn the design too', run: () => { turnedFrom = null; turnDesign(quarters); } };
+  if (out > before) toast(`Machine side ${where}, and ${out === 1 ? '1 part does' : `${out} parts do`} not fit the hoop this way.`, '', follow, 'hoop-turn');
+  else toast(`Machine side ${where}. Your design stayed the way it looks on screen.`, '', follow, 'hoop-turn');
 }
 
-// Turn everything a quarter turn about the hoop centre (1 = clockwise, the way the hoop turns when it is laid down).
-function turnDesign(dir) {
+// Turn everything about the hoop centre, by quarter turns clockwise (the way the hoop turns on screen).
+function turnDesign(quarters) {
   checkpoint();
-  const m = rotateM((dir * Math.PI) / 2);
+  const m = rotateM((quarters * Math.PI) / 2);
   for (const o of S.design.objects) transformObject(o, m);
   refresh();
 }
@@ -377,15 +390,27 @@ function designPanel() {
   const fabric = h('input', { type: 'color', value: S.fabric, style: { width: '44px', height: '28px', padding: 0, border: '1px solid var(--line)', borderRadius: '6px' } });
   fabric.addEventListener('input', () => { S.fabric = fabric.value; scheduleSave(); refresh({ panels: false }); });
   const bd = d.backdrop;
-  const turnSeg = canTurn(d.hoop) ? h('div', { class: 'seg' },
-    [[false, 'Portrait', 'The hoop stands upright, the way it sits on the machine'], [true, 'Landscape', 'The hoop lies on its side, for designs that are wider than they are tall']].map(([v, label, title]) =>
-      h('button', { class: !!d.turn === v ? 'on' : '', title, onclick: () => turnHoop(v) }, label))) : null;
+  const turn = turnOf(d.turn);
+  // a long hoop: upright or lying on its side (keeps the machine side on the nearer of its two places)
+  const viewSeg = g.hoop.multi ? h('div', { class: 'seg' },
+    [[0, 'Portrait', 'The hoop stands upright, the way it sits on the machine'], [1, 'Landscape', 'The hoop lies on its side, for designs that are wider than they are tall']].map(([v, label, title]) =>
+      h('button', { class: turn % 2 === v ? 'on' : '', title, onclick: () => turnHoop(turn % 2 === v ? turn : turn ^ 1) }, label))) : null;
+  // where the side that clips onto the machine is on screen
+  const sideSeg = h('div', { class: 'seg' },
+    [[0, 'Left', 'The hoop as it sits on the machine'], [1, 'Top', 'The hoop turned a quarter turn: its top end is on the right'], [2, 'Right', 'The hoop upside down: its top end is at the bottom'], [3, 'Bottom', 'The hoop turned the other way: its top end is on the left']].map(([v, label, title]) =>
+      h('button', { class: turn === v ? 'on' : '', title, onclick: () => turnHoop(v) }, label)));
+  const turnHint = [null,
+    'The hoop is lying on its side: the side that clips onto the machine is at the top, and its top end is on the right.',
+    'The hoop is upside down: the side that clips onto the machine is on the right, and its top end is at the bottom.',
+    'The hoop is lying on its side: the side that clips onto the machine is at the bottom, and its top end is on the left.'][turn];
   return [
     h('div', { class: 'panel' }, h('h3', null, 'Design'),
       h('div', { class: 'row' }, h('label', null, 'Name'), name),
       h('div', { class: 'row' }, h('label', null, 'Hoop'), h('div', { class: 'grow' }, hoop)),
-      turnSeg ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Hoop view'), h('div', { class: 'grow' }, turnSeg)) : null,
-      g.turned ? h('p', { class: 'type-hint' }, 'The hoop is lying on its side: its top end is on the right, and the side that clips onto the machine is at the top. Draw your design the right way up; the PES files are turned to match the machine when you export.') : null,
+      viewSeg ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Hoop view'), h('div', { class: 'grow' }, viewSeg)) : null,
+      h('div', { class: 'row', title: 'Which side of the screen the hoop’s machine side is on. Pick the way the hoop goes onto what you are making.' }, h('span', { class: 'lbl' }, 'Machine side'), h('div', { class: 'grow' }, sideSeg)),
+      turnHint ? h('p', { class: 'type-hint' }, turnHint, ' Draw your design the right way up; the PES files are turned to match the machine when you export.') : null,
+      d.objects.length ? h('div', { class: 'btn-row' }, btn('Turn the design a quarter turn', () => turnDesign(1), { icon: 'rotate', title: 'Turn everything a quarter turn clockwise about the middle of the hoop. The hoop stays as it is.' })) : null,
       h('dl', { class: 'kv', style: { marginTop: '10px' } },
         h('dt', null, 'Stitch area'), h('dd', null, `${mm(g.area.x1 - g.area.x0, 0)} × ${mm(g.area.y1 - g.area.y0, 0)} mm`),
         h('dt', null, 'Design size'), h('dd', null, st.bbox ? `${mm(st.width)} × ${mm(st.height)} mm` : '—'),

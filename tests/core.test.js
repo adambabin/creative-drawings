@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { genRun, genSatin, genFill, fillRuns, joinRuns } from '../js/core/stitchgen.js';
 import { writePES, readPES, runsToCommands, commandStats, STITCH } from '../js/core/pes.js';
-import { hoopGeometry, toHoop, fromHoop, canTurn } from '../js/core/hoops.js';
+import { hoopGeometry, toHoop, fromHoop, canTurn, turnOf, MACHINE_SIDE } from '../js/core/hoops.js';
 import { planExport, guideText } from '../js/app/exporting.js';
 import { splitRuns, sectionRuns, tackRuns, tackFlip } from '../js/core/split.js';
 import { makeZip, crc32 } from '../js/core/zip.js';
@@ -294,8 +294,9 @@ test('landscape hoop: drawn lying on its side, exported the way the machine hold
   const q = { x: 12, y: -34 }, m = rotateM(Math.PI / 2);
   assert.deepEqual({ x: Math.round(m[0] * q.x + m[2] * q.y + m[4]), y: Math.round(m[1] * q.x + m[3] * q.y + m[5]) }, fromHoop(q), 'turning the design follows the hoop');
   assert.equal(canTurn('sa434'), true);
-  assert.equal(canTurn('4x4'), false);
-  assert.equal(hoopGeometry('4x4', { turned: true }).turned, false);
+  assert.equal(canTurn('4x4'), true);
+  assert.equal(side.turn, 1);
+  assert.equal(side.side, 'top');
 
   // 160 mm wide: too wide for the upright hoop, fine once the hoop lies on its side
   const d = newDesign();
@@ -319,10 +320,10 @@ test('landscape hoop: drawn lying on its side, exported the way the machine hold
     assert.equal(f.field.id, 'bottom');
     assert.ok(r.pts.every((p) => p.x < -400 && p.y > 550), 'mark is at the bottom left on the machine');
   }
-  assert.match(guideText(d, plan, { tacks: true }), /hoop on its side/);
+  assert.match(guideText(d, plan, { tacks: true }), /turned a quarter turn/);
   // saved with the design; turning the drawing itself gives the same thing in the upright hoop
-  assert.equal(hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(d)))).turn, true);
-  assert.equal(hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(newDesign())))).turn, false);
+  assert.equal(hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(d)))).turn, 1);
+  assert.equal(hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(newDesign())))).turn, 0);
   const e = hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(d))));
   e.turn = false;
   for (const o of e.objects) transformObject(o, rotateM(-Math.PI / 2));
@@ -332,4 +333,92 @@ test('landscape hoop: drawn lying on its side, exported the way the machine hold
   assert.deepEqual(used(plan2), used(plan));
   const whole = (pl) => bboxOf(pl.files.flatMap((f) => f.runs.flatMap((r) => r.pts)));
   for (const k of ['x0', 'y0', 'x1', 'y1']) assert.ok(Math.abs(whole(plan2)[k] - whole(plan)[k]) < 8, `${k}: ${whole(plan2)[k]} vs ${whole(plan)[k]}`);
+});
+
+test('hoop seen from all four sides: machine side left, top, right or bottom', () => {
+  assert.deepEqual([false, true, 0, 1, 2, 3, 4, 5, -1, undefined, null, 'x'].map(turnOf), [0, 1, 0, 1, 2, 3, 0, 1, 3, 0, 0, 0]);
+  assert.deepEqual(MACHINE_SIDE, ['left', 'top', 'right', 'bottom']);
+  const up = hoopGeometry('sa434');
+  const centre = (r) => ({ x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 });
+  for (let t = 0; t < 4; t++) {
+    const g = hoopGeometry('sa434', { turned: t });
+    assert.equal(g.turn, t);
+    assert.equal(g.side, MACHINE_SIDE[t]);
+    assert.equal(g.turned, t % 2 === 1);
+    // the hoop's top end: up, right, down, left
+    const top = g.fields.find((f) => f.id === 'top');
+    assert.deepEqual([Math.sign(top.cx), Math.sign(top.cy)], [[0, -1], [1, 0], [0, 1], [-1, 0]][t], `top end, turn ${t}`);
+    // the machine side (the left edge of the upright hoop) is where `side` says
+    const edge = fromHoop({ x: up.outer.x0, y: 0 }, t);
+    assert.deepEqual([Math.sign(edge.x), Math.sign(edge.y)], { left: [-1, 0], top: [0, -1], right: [1, 0], bottom: [0, 1] }[g.side], `machine side, turn ${t}`);
+    // every window is the upright window, turned
+    for (const f of g.fields) {
+      const u = up.fields[f.index];
+      const a = toHoop({ x: f.x0, y: f.y0 }, t), b = toHoop({ x: f.x1, y: f.y1 }, t);
+      assert.deepEqual([Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)], [u.x0, u.y0, u.x1, u.y1], `${f.id} window, turn ${t}`);
+      assert.ok(!Object.is(f.cx, -0) && !Object.is(f.cy, -0));
+    }
+    assert.deepEqual(centre(g.area), { x: 0, y: 0 });
+    assert.deepEqual(fromHoop(toHoop({ x: 12, y: -34 }, t), t), { x: 12, y: -34 });
+    // turning the design by as many quarter turns keeps it in step with the hoop
+    const q = { x: 12, y: -34 }, m = rotateM((t * Math.PI) / 2), r = fromHoop(q, t);
+    assert.deepEqual([Math.round(m[0] * q.x + m[2] * q.y + m[4]), Math.round(m[1] * q.x + m[3] * q.y + m[5])], [r.x, r.y], `turn ${t}`);
+  }
+  // an old project file that says `turn: true` is the hoop on its side with the machine side on top
+  assert.equal(hoopGeometry('sa434', { turned: true }).side, 'top');
+  // the square hoop can be looked at from every side too
+  for (let t = 0; t < 4; t++) assert.equal(hoopGeometry('4x4', { turned: t }).side, MACHINE_SIDE[t]);
+
+  // One design, drawn the same way on screen, exported with the hoop seen from each side: an L-shaped mark near the
+  // top left of the drawing ends up in a different corner of the real hoop each time.
+  const where = [
+    (p) => p.x < 0 && p.y < 0,  // machine side left: as drawn
+    (p) => p.x < 0 && p.y > 0,  // on top: left of the drawing at the Bottom end, its top towards the machine side
+    (p) => p.x > 0 && p.y > 0,  // on the right: upside down
+    (p) => p.x > 0 && p.y < 0,  // at the bottom: left of the drawing at the Top end, its top away from the machine side
+  ];
+  const ends = [['top'], ['bottom'], ['bottom'], ['top']];
+  for (let t = 0; t < 4; t++) {
+    const long = t % 2 === 1; // the hoop's long side runs left-right on screen
+    const d = newDesign();
+    d.turn = t;
+    const box = long ? [{ x: -700, y: -350 }, { x: 700, y: -350 }, { x: 700, y: 350 }, { x: -700, y: 350 }] : [{ x: -350, y: -700 }, { x: 350, y: -700 }, { x: 350, y: 700 }, { x: -350, y: 700 }];
+    d.objects.push(makePath({ color: 5, stitch: stitchPreset('run'), paths: [{ pts: box, closed: true }] }));
+    const c = box[0];
+    d.objects.push(makePath({ color: 20, stitch: stitchPreset('run'), paths: [{ pts: [{ x: c.x + 20, y: c.y + 120 }, { x: c.x + 20, y: c.y + 20 }, { x: c.x + 220, y: c.y + 20 }], closed: false }] }));
+    const plan = planExport(d);
+    assert.equal(plan.turn, t);
+    assert.equal(plan.problems.length, 0, `fits, turn ${t}`);
+    assert.ok(plan.files.length >= 2);
+    const marks = plan.files.flatMap((f) => f.runs.filter((r) => r.color === 20).map((r) => ({ f, r })));
+    assert.ok(marks.length >= 1);
+    for (const { f, r } of marks) {
+      assert.ok(ends[t].includes(f.field.id), `mark sewn at the ${ends[t]} end, turn ${t} (was ${f.field.id})`);
+      assert.ok(r.pts.every(where[t]), `mark corner, turn ${t}`);
+    }
+    for (const f of plan.files) assert.ok(bboxInside(bboxOf(f.runs.flatMap((r) => r.pts)), f.field, 0.05));
+    const guide = guideText(d, plan, { tacks: true });
+    if (t === 0) assert.doesNotMatch(guide, /turned on screen/);
+    else assert.match(guide, [null, /turned a quarter turn[\s\S]*BOTTOM|turned a quarter turn[\s\S]*Bottom end/, /turned half a turn/, /turned a quarter turn[\s\S]*Top end/][t]);
+    assert.equal(hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(d)))).turn, t);
+    // turning the drawing back and standing the hoop upright gives the same files
+    const e = hydrateDesign(JSON.parse(JSON.stringify(serializeDesign(d))));
+    e.turn = 0;
+    for (const o of e.objects) transformObject(o, rotateM((-t * Math.PI) / 2));
+    const plan2 = planExport(e);
+    assert.deepEqual(plan2.files.map((f) => [f.field.id, f.stats.stitches]), plan.files.map((f) => [f.field.id, f.stats.stitches]), `same files, turn ${t}`);
+  }
+  // the square hoop: one file, turned the same way
+  for (let t = 0; t < 4; t++) {
+    const d = newDesign();
+    d.hoop = '4x4';
+    d.turn = t;
+    d.objects.push(makePath({ color: 5, stitch: stitchPreset('run'), paths: [{ pts: [{ x: -300, y: -200 }, { x: 100, y: -200 }, { x: 100, y: 0 }], closed: false }] }));
+    const plan = planExport(d);
+    assert.equal(plan.files.length, 1);
+    const pts = plan.files[0].runs.flatMap((r) => r.pts);
+    const first = pts[0];
+    assert.deepEqual([Math.sign(Math.round(first.x)), Math.sign(Math.round(first.y))], [[-1, -1], [-1, 1], [1, 1], [1, -1]][t], `4x4 start corner, turn ${t}`);
+    if (t) assert.match(guideText(d, plan, { tacks: true }), /turned on screen/);
+  }
 });

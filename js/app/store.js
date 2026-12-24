@@ -27,6 +27,7 @@ export const S = {
   cursor: null,            // last pointer position in design units
   temp: null,              // shape being drawn right now (pen / freehand / box)
   manualId: null,          // object receiving hand-placed stitches (Punch tool)
+  spot: null,              // { x, y, n } a spot pointed out from the export window, until the next change
 };
 
 // ---------------------------------------------------------------- change notification
@@ -80,6 +81,7 @@ function trim(stack) {
 }
 // Call BEFORE changing the design.
 export function checkpoint() {
+  S.spot = null; // the design is about to change: a spot pointed out earlier no longer applies
   undoStack.push(snap());
   trim(undoStack);
   redoStack.length = 0;
@@ -145,6 +147,7 @@ export function setDesign(design) {
   S.preview = null;
   S.temp = null;
   S.manualId = null;
+  S.spot = null;
   resetHistory();
   scheduleSave();
   refresh();

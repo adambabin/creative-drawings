@@ -6,7 +6,8 @@ import { splitRuns, sectionRuns, tackRuns, tackFlip, tackColor } from '../core/s
 import { runsToCommands, writePES, commandStats, commandBounds } from '../core/pes.js';
 import { writeDST } from '../core/dst.js';
 import { verifyExport } from '../core/verify.js';
-import { hoopGeometry, toHoop, turnOf } from '../core/hoops.js';
+import { DENSE_LIMIT, DENSE_CELL } from '../core/density.js';
+import { hoopGeometry, toHoop, fromHoop, turnOf } from '../core/hoops.js';
 import { bboxOf, bboxUnion } from '../core/geom.js';
 import { threadName } from '../core/threads.js';
 
@@ -39,14 +40,18 @@ export const FORMATS = {
   dst: { ext: 'dst', name: 'DST', long: 'DST (Tajima)' },
 };
 
-// opts: { base, tacks, keepOrder, truncated, format }
+// opts: { base, tacks, keepOrder, truncated, format, thin }
+//   thin   thin out spots where the needle goes down too often (see density.js)
 // Every finished file is read back and checked (plan.check, and file.check for each file).
+// plan.dense lists the dense spots left in the files, in design coordinates as drawn on screen:
+// [{ x, y, n, file, ids }] (ids: the objects that sew there), densest first.
 export function planExport(design, opts = {}) {
-  const { tacks = true, keepOrder = false, truncated = false } = opts;
+  const { tacks = true, keepOrder = false, truncated = false, thin = false } = opts;
+  const cap = thin ? DENSE_LIMIT : 0;
   const format = FORMATS[opts.format] ? opts.format : 'pes';
   const base = safeName(opts.base || design.name);
   const { g, runs, turn, turned } = machineRuns(design);
-  const plan = { g, turn, turned, base, format, multi: g.hoop.multi, files: [], problems: [], empty: !runs.length, cutCount: 0, tooBig: null, check: null };
+  const plan = { g, turn, turned, base, format, thin, multi: g.hoop.multi, files: [], problems: [], empty: !runs.length, cutCount: 0, tooBig: null, check: null, dense: [], thinned: { removed: 0, moved: 0 } };
   if (!runs.length) return plan;
   const encode = (cmds, colors, label) => (format === 'dst' ? writeDST(cmds, label) : writePES(cmds, colors, label, { truncated }));
   const limit = { w: g.hoop.fieldW, h: g.hoop.fieldH };
@@ -57,11 +62,11 @@ export function planExport(design, opts = {}) {
     const w = bb.x1 - bb.x0, hgt = bb.y1 - bb.y0;
     if (w > g.hoop.fieldW + 0.5 || hgt > g.hoop.fieldH + 0.5) plan.tooBig = { w, h: hgt };
     const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
-    const { cmds, colors, merged } = runsToCommands(runs, { dx: -cx, dy: -cy });
+    const { cmds, colors, merged, thinned } = runsToCommands(runs, { dx: -cx, dy: -cy, thin: cap });
     if (!cmds.length) { plan.empty = true; return plan; }
     const ext = commandBounds(cmds);
     plan.files.push({
-      name: `${base}.${format}`, index: 0, field: g.fields[0], runs, tacks: [], colors, cmds, merged, format,
+      name: `${base}.${format}`, index: 0, field: g.fields[0], runs, tacks: [], colors, cmds, merged, thinned, format,
       stats: commandStats(cmds, colors), bytes: encode(cmds, colors, base), tackStop: false,
       // the machine centres the file: this is where the middle of the file is in the design
       centre: { x: cx + (ext[0] + ext[2]) / 2, y: cy + (ext[1] + ext[3]) / 2 },
@@ -80,12 +85,12 @@ export function planExport(design, opts = {}) {
     const f = sec.field;
     const flip = tacks && tackFlip(f, res.sections);
     const fileRuns = sectionRuns(sec, { tacks, flip });
-    const { cmds, colors, merged } = runsToCommands(fileRuns, { dx: -f.cx, dy: -f.cy });
+    const { cmds, colors, merged, thinned } = runsToCommands(fileRuns, { dx: -f.cx, dy: -f.cy, thin: cap });
     const label = `${i + 1}${f.label[0]}_${base}`.slice(0, 8);
     const bb = sec.bbox;
     plan.files.push({
       name: n > 1 ? `${base}_${i + 1}of${n}_${f.id}.${format}` : `${base}_${f.id}.${format}`,
-      index: i, field: f, runs: sec.runs, tacks: tacks ? tackRuns(f, tackColor(sec.runs[0].color), flip) : [], colors, cmds, merged, format,
+      index: i, field: f, runs: sec.runs, tacks: tacks ? tackRuns(f, tackColor(sec.runs[0].color), flip) : [], colors, cmds, merged, thinned, format,
       stats: commandStats(cmds, colors), bytes: encode(cmds, colors, label), tackStop: tacks,
       // where the stitching sits relative to the middle of this hoop position (for lining up by hand)
       offset: { dx: (bb.x0 + bb.x1) / 2 - f.cx, dy: (bb.y0 + bb.y1) / 2 - f.cy },
@@ -106,7 +111,22 @@ function finish(plan, limit, runs) {
     window: plan.multi ? { halfW: f.field.halfW, halfH: f.field.halfH } : null,
     move: plan.multi && !f.tackStop ? f.offset : null,
   })), { limit });
-  plan.files.forEach((f, i) => { f.check = plan.check.files[i]; });
+  plan.files.forEach((f, i) => {
+    f.check = plan.check.files[i];
+    if (f.thinned) { plan.thinned.removed += f.thinned.removed; plan.thinned.moved += f.thinned.moved; }
+    // dense spots: where they are on screen, and which objects sew there
+    const reach = DENSE_CELL * 0.75;
+    for (const d of f.check.dense || []) {
+      const ids = [];
+      for (const r of f.runs) {
+        if (!r.src || ids.includes(r.src)) continue;
+        if (r.pts.some((q) => Math.abs(q.x - d.x) <= reach && Math.abs(q.y - d.y) <= reach)) ids.push(r.src);
+      }
+      const at = fromHoop({ x: d.x, y: d.y }, plan.turn);
+      plan.dense.push({ x: at.x, y: at.y, n: d.n, file: i, ids });
+    }
+  });
+  plan.dense.sort((a, b) => b.n - a.n);
 }
 
 const mm = (u) => (u / 10).toFixed(1);
@@ -219,6 +239,8 @@ export function checkNotes(plan) {
   } else {
     for (const f of c.files) for (const e of f.errors) N.push(`${f.name}: ${e}`);
   }
+  const t = plan.thinned;
+  if (t && t.removed + t.moved > 0) N.push(`Dense spots were thinned: ${[t.removed ? `${t.removed} needle hole${t.removed === 1 ? '' : 's'} left out` : '', t.moved ? `${t.moved} stitch${t.moved === 1 ? '' : 'es'} shortened` : ''].filter(Boolean).join(' and ')} where thread would have piled up. The design keeps its shape.`);
   for (const f of c.files) for (const w of f.warnings) N.push(`${f.name}: ${w}`);
   N.push('This check reads the files the way the format is documented. How your own machine sews them still shows best on a test piece.');
   return N;

@@ -156,3 +156,65 @@ test('satin fill: stitches go across the shape and never exceed the longest stit
     if (w <= 60) assert.ok(longest(again) >= w, 'a narrow bar is crossed in one stitch');
   }
 });
+
+test('route: a good given order is kept, and the sewing can start near a given point', () => {
+  const P = (x, y) => ({ x, y });
+  const A = { pts: [P(0, 0), P(100, 0)] }, S = { pts: [P(100, 20), P(100, 40)] }, N = { pts: [P(110, 0), P(210, 0)] };
+  // nearest first would go on along N and fetch the short line S with a long jump afterwards
+  const kept = routeChains([A, S, N]);
+  assert.deepEqual(kept.map((net) => net[0].i), [0, 1, 2]);
+  assert.ok(kept.every((net) => !net[0].rev), 'each line starts with its first point');
+  // an order that means more jumping than nearest first is not kept
+  assert.deepEqual(routeChains([A, { pts: [P(300, 0), P(400, 0)] }, N]).map((net) => net[0].i), [0, 2, 1]);
+  // with the needle to the right of everything, the sewing starts at the right end of N
+  const hinted = routeChains([A, S, N], 5, P(220, 0));
+  assert.equal(hinted[0][0].i, 2);
+  assert.ok(hinted[0][0].rev);
+  assert.equal(hinted[0][0].pts[0].x, 210);
+});
+
+test('trace to design: one drawing is finished before the next, with short jumps', () => {
+  // three drawings side by side, each a comb of nine separate strokes of different lengths
+  const cv = canvas(540, 200);
+  for (let d = 0; d < 3; d++) for (let i = 0; i < 9; i++) { const x = 40 + d * 180 + i * 14; cv.line(x, 40 + ((i * 5) % 3) * 12, x, 150 - ((i * 7) % 4) * 10, 3, K); }
+  const r = traceImage(cv.done(), { pxPerMm: 8 });
+  assert.equal(lines(r).length, 27);
+  const objs = objectsFromTrace(r, { place: { x: 0, y: 0, w: 675 } }); // 1 px = 1.25 units
+  assert.ok(objs.length <= 16, `${objs.length} parts`);
+  assert.ok(objs.every((o) => o.kind === 'path' && o.stitch.type === 'run' && o.paths.length >= 1), 'every part is an ordinary line part');
+  assert.equal(objs.reduce((n, o) => n + o.paths.length, 0), 27, 'no stroke is lost or doubled');
+  // which drawing every stitch belongs to, and every jump: from part to part and inside a part
+  const visits = [], hops = [];
+  let prev = null;
+  for (const o of objs) o.stitches.forEach((s, i) => {
+    if (prev && (i === 0 || s.j)) hops.push(Math.hypot(s.x - prev.x, s.y - prev.y));
+    const d = Math.floor((s.x / 1.25 + 270) / 180);
+    if (visits[visits.length - 1] !== d) visits.push(d);
+    prev = s;
+  });
+  assert.deepEqual(visits, [0, 1, 2], 'the drawings are not interleaved');
+  assert.equal(hops.length, 26, 'one jump between two strokes, no more');
+  // the combs are 68 px (85 units) apart: no jump is longer than that, and inside a comb the needle moves to a neighbour
+  assert.ok(Math.max(...hops) < 100, `longest jump ${Math.max(...hops)}`);
+  const total = hops.reduce((a, b) => a + b, 0);
+  assert.ok(total < 2 * 100 + 24 * 45, `jumps add up to ${total}`);
+  // sewing a part again (after a change of stitch type, say) keeps the order
+  const again = makePath({ name: 'again', color: objs[1].color, stitch: objs[1].stitch, paths: objs[1].paths, smooth: false });
+  assert.deepEqual(again.stitches, objs[1].stitches);
+});
+
+test('trace to design: shapes and lines of one colour share a thread', () => {
+  // a small red disc, and in black (the colour there is most of) two dots and two strokes
+  const pic = canvas(320, 200).disc(60, 100, 16, R).disc(150, 50, 9, K).disc(280, 160, 9, K).line(120, 100, 300, 100, 3, K).line(150, 130, 150, 190, 3, K).done();
+  const r = traceImage(pic, { pxPerMm: 8 });
+  assert.equal(areas(r).length, 3);
+  assert.equal(lines(r).length, 2);
+  const objs = objectsFromTrace(r, { place: { x: 0, y: 0, w: 400 } });
+  assert.equal(objs.length, 5);
+  const colours = objs.map((o) => o.color).filter((c, i, all) => !i || c !== all[i - 1]);
+  assert.equal(r.palette[0].rgb[0] < 60, true, 'black comes first in the palette');
+  assert.equal(colours.length, 2, 'two threads, each used once');
+  // the red area is sewn before the black lines that could lie on top of it
+  assert.notEqual(objs[0].color, objs[objs.length - 1].color);
+  assert.equal(objs[0].stitch.type, 'fill');
+});

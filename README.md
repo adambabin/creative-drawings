@@ -39,7 +39,9 @@ Nothing is uploaded anywhere: designs stay in the browser (autosaved) and in the
 - **Import**: PES and DST stitch files, and SVG artwork (converted to stitched shapes). A picture
   can also be shown under the hoop to draw over by hand.
 - **Preview**: a stitch-out player shows the design sewing in order.
-- **Export PES**: for the standard 4" × 4" hoop, or split for the multi-position hoop.
+- **Export**: Brother PES files (or Tajima DST as an alternative), for the standard 4" × 4" hoop
+  or split for the multi-position hoop. Every finished file is read back and checked before it
+  can be downloaded.
 
 ## The multi-position hoop (SA434 / EF71, 100 × 172 mm)
 
@@ -57,14 +59,16 @@ When you export, the app:
    are too tall for one window inside the area two windows share (with a 1 mm overlap),
 2. orders the files so the hoop moves as few times as possible while overlapping parts still sew
    in their original order,
-3. writes **one PES file per hoop position**, plus a printable stitch-out guide.
+3. writes **one file per hoop position**, plus a printable stitch-out guide.
 
 Brother machines centre every design they load. So that each file lands in exactly the right place,
-each one starts with two tiny **positioning tacks** in opposite corners of its 100 × 100 mm window
-(sewn as their own colour stop, so the machine pauses and you can snip the thread between them).
-That makes every file exactly 98 × 98 mm and keeps the sections lined up. Do not move or resize
-the pattern on the machine screen. The tacks can be switched off; the guide then lists how far to
-move each pattern by hand.
+each one starts with two small **positioning tacks** in opposite corners of its 100 × 100 mm window.
+That makes every file exactly 98 × 98 mm, which is the size the machine should show for each of
+them, and keeps the sections lined up. The tacks are a colour step of their own, in a different
+colour from the stitching that follows (Silver, or Gray), so the machine stops after them and you
+can snip the thread between them; there is no need to change thread for them. Do not move or
+resize the pattern on the machine screen. The tacks can be switched off; the guide then lists how
+far to move each pattern by hand.
 
 **Always sew a test on scrap fabric first.** If sections come out slightly apart or overlapping on
 your machine, adjust *Distance between positions* under *Hoop fine-tuning* in the export window.
@@ -86,9 +90,40 @@ Export turns the files back so they match the hoop on the machine, and says how 
 on the real hoop. The pictures in the export window and the stitch-out guide show the hoop
 upright, as it sits on the machine.
 
+## Export files and the file check
+
+**PES** is the default. The machine sews a PES file from its stitch section, and Brother machines
+read that section in a particular way: the size of the design box is in its header, the two values
+in front of the stitch list say where the first stitch lies counted from the **top-left corner of
+that box**, and the stitch list starts at that stitch. The files are written exactly like that
+(as files made by Brother's own software are), with the hoop named in the header as 100 × 100 mm
+when the design fits it. A file that counts its stitches from the centre instead still opens in
+most viewers, but a machine can show it at half its size or not at all.
+
+**DST** (Tajima) is offered as an alternative for when a PES file gives trouble. It holds the same
+stitches and stops but no thread colours.
+
+When a file is written:
+
+- stitches shorter than 0.4 mm are left out and no stitch is sewn twice in the same hole;
+- stitches longer than 12.1 mm are divided, and long moves are written as the move records the
+  format provides (divided when one record cannot hold them);
+- every change of thread, and the end of the positioning tacks, is a colour change the machine
+  stops at.
+
+Then **every finished file is read back** from its bytes and compared with the design: header
+values, size, number of stitches, every stitch position, colour blocks, that everything lies
+inside the 100 × 100 mm the machine can sew, and that each file's stitches, placed where the
+machine puts them, lie on the design (so the hoop positions line up). The result is shown in the
+export window and in the stitch-out guide, and a file that fails cannot be downloaded.
+
+The check shows that a file is laid out as documented and holds the right stitches. It cannot
+show how a particular machine behaves: after loading a file, the machine should display the size
+named in the guide and the whole picture. If it does not, do not sew that file.
+
 ## Getting files into Artspira
 
-1. Export and save the `.pes` file(s) to your phone or tablet.
+1. Export and save the `.pes` (or `.dst`) file(s) to your phone or tablet.
 2. In Artspira open **My Creations**, tap **+** and choose **Import External Files**.
 3. Pick the file and send it to the machine as usual. Import split files one at a time and sew
    them in their numbered order.
@@ -120,13 +155,20 @@ npm test          # unit tests (Node 20+)
 - `js/core/` holds the embroidery engine (stitch generation, picture tracing, PES/DST formats, hoop
   splitting); it has no browser dependencies apart from SVG import.
 - `js/app/` holds the editor (canvas, tools, panels, dialogs).
-- `tests/tools/` cross-checks the PES writer against
-  [pyembroidery](https://github.com/EmbroidePy/pyembroidery): for random designs the files are
-  byte-identical (`node tests/tools/gen_cases.mjs <dir> && python3 tests/tools/crosscheck.py <dir>`).
+- `js/core/verify.js` is the export check; `tests/export.test.js` covers it, including that a
+  single changed byte in a file's stitch data is always noticed.
+- `tests/tools/` cross-checks the PES and DST writers against
+  [pyembroidery](https://github.com/EmbroidePy/pyembroidery)
+  (`node tests/tools/gen_cases.mjs <dir> && python3 tests/tools/crosscheck.py <dir> [real.pes ...]`):
+  for random designs the DST stitch records are byte-identical, the PES files are byte-identical
+  apart from the three places where this app follows Brother's own files instead (listed at the
+  top of `crosscheck.py`), and both read back to the same stitches. Given real PES files as extra
+  arguments, it also checks the rule the writer relies on: counted from the top-left corner of
+  the box in the header, every stitch lies inside that box.
 
 ## Credits and licences
 
-- PES / PEC file layout follows the open-source [pyembroidery](https://github.com/EmbroidePy/pyembroidery) library (MIT).
+- PES / PEC and DST file layout follows the open-source [pyembroidery](https://github.com/EmbroidePy/pyembroidery) library (MIT), the format notes of the [libpes](https://github.com/frno7/libpes/wiki) project, and the layout of files written by Brother's own software.
 - The embroidery fonts come from the [Ink/Stitch embroidery font library](https://github.com/inkstitch/embroidery-fonts)
   and are bundled unchanged, each with its licence: Caffeine, Barstitch Bold, Caesarus SC, Chicken
   Little, Pacificlo, Stebor, Sacramarif, Chicken Scratch and Glacial Tiny under the SIL Open Font

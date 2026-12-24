@@ -42,7 +42,7 @@ function fileMenu(anchor) {
     { label: 'Import PES, DST or SVG…', icon: 'import', run: async () => importFile(await pickFile(IMPORT_TYPES)) },
     { label: 'Trace a picture…', icon: 'image', run: async () => importFile(await pickFile('image/*')) },
     '-',
-    { label: 'Export PES…', icon: 'export', run: exportDialog },
+    { label: 'Export for the machine…', icon: 'export', run: exportDialog },
     '-',
     { label: 'Open the example design', icon: 'layers', run: () => { if (!S.design.objects.length || window.confirm('Replace the current design with the example?')) loadExample(); } },
     { label: 'Help', icon: 'help', run: helpDialog },
@@ -88,7 +88,7 @@ function buildTopbar() {
     h('div', { class: 'tb-group hoop-pick hide-narrow' }, h('label', { for: 'hoop-select' }, 'Hoop'), el.hoop),
     h('div', { class: 'tb-group' }, viewBtn, el.sim),
     h('div', { class: 'tb-spacer' }),
-    h('button', { class: 'btn primary', title: 'Make the PES file(s) for your machine  (Ctrl+E)', onclick: exportDialog }, icon('export'), h('span', null, 'Export', h('span', { class: 'lbl-pes' }, ' PES'))),
+    h('button', { class: 'btn primary', title: 'Make the PES or DST file(s) for your machine  (Ctrl+E)', onclick: exportDialog }, icon('export'), h('span', null, 'Export', h('span', { class: 'lbl-pes' }, ' PES'))),
     h('button', { class: 'btn icon hide-narrow', title: 'Help', 'aria-label': 'Help', onclick: helpDialog }, icon('help')),
     h('button', { class: 'btn icon side-toggle', title: 'Settings and sew order', 'aria-label': 'Settings and sew order', onclick: () => $('side').classList.toggle('open') }, icon('sliders')));
 }

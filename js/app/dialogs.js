@@ -8,7 +8,7 @@ import { columnRuns } from '../core/satin.js';
 import { stitchPreset, newDesign, makePath } from '../core/model.js';
 import { threadHex, threadName } from '../core/threads.js';
 import { makeZip } from '../core/zip.js';
-import { planExport, guideText, threadList, safeName, turnNote } from './exporting.js';
+import { planExport, guideText, guideNotes, checkNotes, machineSize, threadList, safeName, turnNote, FORMATS } from './exporting.js';
 import { drawPreview, fitView } from './render.js';
 import { download, canShareFiles, shareFiles } from './io.js';
 import { setTool } from './tools.js';
@@ -176,7 +176,7 @@ export function textDialog({ x = 0, y = 0, edit = null } = {}) {
 }
 
 // ---------------------------------------------------------------- export
-const exportOpts = { tacks: true, keepOrder: false };
+const exportOpts = { tacks: true, keepOrder: false, format: 'pes' };
 
 function previewCanvas(plan, file, single) {
   const cv = h('canvas');
@@ -202,25 +202,18 @@ function printGuide(design, plan, opts) {
     h('div', null,
       h('h2', { style: { marginTop: 0 } }, plan.multi ? `Step ${i + 1}: hoop position ${f.field.label.toUpperCase()}` : 'File'),
       h('div', null, `File: ${f.name}`),
-      h('div', null, `${f.stats.stitches.toLocaleString()} stitches · ${mm(f.stats.width)} × ${mm(f.stats.height)} mm`),
+      h('div', null, `Size on the machine: ${machineSize(f)} · ${f.stats.stitches.toLocaleString()} stitches`),
+      plan.multi && opts.tacks && f.size ? h('div', null, `(the stitching itself is ${mm(f.size.w)} × ${mm(f.size.h)} mm; the rest is the two corner tacks)`) : null,
       plan.multi && !opts.tacks && f.offset ? h('div', null, h('b', null, `Move the pattern on the machine ${mm(Math.abs(f.offset.dx))} mm ${f.offset.dx >= 0 ? 'right' : 'left'} and ${mm(Math.abs(f.offset.dy))} mm ${f.offset.dy >= 0 ? 'down' : 'up'} from centre.`)) : null,
       h('div', { style: { marginTop: '4pt' } }, 'Threads in order:'),
       h('ol', null, threadList(f).map((t) => h('li', null, t))))));
-  const intro = plan.multi ? h('ul', null,
-    h('li', null, 'Hoop the fabric once, with stabiliser, and leave it in the hoop until every file is sewn. Between files only the hoop moves to another position on the machine.'),
-    turnNote(plan.turn)
-      ? [h('li', null, `Top / Middle / Bottom say which part of the hoop is under the needle. Top is the end farthest from you (on screen it was the ${turnNote(plan.turn).end} of the hoop).`),
-        h('li', null, `The design was made with the hoop turned on screen, so the files are turned ${turnNote(plan.turn).by} to match the machine: ${turnNote(plan.turn).sits}. The pictures show the hoop upright, as it sits on the machine.`)]
-      : h('li', null, 'Top / Middle / Bottom say which part of the hoop is under the needle, with the hoop seen as on screen. Top is the end farthest from you.'),
-    h('li', null, 'In the pictures, the grey bar with round pegs is the side of the hoop that clips onto the machine.'),
-    h('li', null, 'Do not move, rotate or resize the pattern on the machine screen.'),
-    opts.tacks
-      ? h('li', null, 'Each file starts with two tiny positioning tacks in opposite corners. The machine stops after them: snip the thread between the two tacks and press start again. Pick the tacks out at the end.')
-      : h('li', null, 'Positioning tacks are off, so move each pattern on the machine screen by the amount shown for its step before sewing.'),
-    h('li', null, 'First time? Sew a test on scrap fabric to check that the sections meet.')) : null;
+  const notes = guideNotes(plan, opts);
+  if (plan.multi) notes.splice(Math.min(notes.length, 3), 0, 'In the pictures, the grey bar with round pegs is the side of the hoop that clips onto the machine. The pictures show the hoop upright, as it sits on the machine.');
   const root = h('div', { id: 'print-root' },
     h('h1', null, `${design.name}: stitch-out guide`),
-    h('div', null, plan.g.hoop.name), intro, steps,
+    h('div', null, `${plan.g.hoop.name} · ${(FORMATS[plan.format] || FORMATS.pes).long} files`),
+    h('ul', null, notes.map((n) => h('li', null, n))), steps,
+    h('h2', null, 'File check'), h('ul', null, checkNotes(plan).map((n) => h('li', null, n))),
     h('p', null, 'Colours are the nearest Brother thread colours; use any thread you like.'));
   document.body.append(root);
   const done = () => { root.remove(); window.removeEventListener('afterprint', done); };
@@ -233,7 +226,7 @@ export function exportDialog() {
   let base = safeName(design.name);
   let plan = null;
   const body = h('div');
-  const dlg = modal({ title: 'Export PES', body, wide: true });
+  const dlg = modal({ title: 'Export for the machine', body, wide: true });
   const files = () => plan.files.map((f) => ({ name: f.name, data: f.bytes }));
   const guideFile = () => ({ name: `${plan.base}_guide.txt`, data: new TextEncoder().encode(guideText(design, plan, exportOpts)) });
 
@@ -257,7 +250,9 @@ export function exportDialog() {
     const size = [g.area.x1 - g.area.x0, g.area.y1 - g.area.y0].map((v) => mm(v, 0));
     if (plan.turned) size.reverse(); // say it the way the hoop is drawn
     const out = [];
-    const ok = !plan.empty && !plan.problems.length && !plan.tooBig && plan.files.length > 0;
+    const ready = !plan.empty && !plan.problems.length && !plan.tooBig && plan.files.length > 0;
+    const ok = ready && !!plan.check && plan.check.ok; // only files that passed the check can be downloaded
+    const fmt = FORMATS[plan.format] || FORMATS.pes;
 
     if (plan.empty) {
       out.push(h('div', { class: 'callout info' }, 'There is nothing to export yet. Draw something, add lettering, or import a design first.'));
@@ -273,10 +268,31 @@ export function exportDialog() {
         'Make it smaller, or switch to the SA434 / EF71 multi-position hoop (Design panel → Hoop).'));
     }
 
-    if (ok) {
+    if (ready) {
       const name = h('input', { class: 'input', type: 'text', value: base, maxLength: 40, spellcheck: false });
       name.addEventListener('change', () => { base = safeName(name.value); render(); });
       out.push(h('label', { class: 'field' }, h('span', null, 'File name'), name));
+      out.push(h('div', { class: 'field' }, h('span', null, 'File type'),
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'File type' }, Object.keys(FORMATS).map((k) =>
+          h('button', { class: exportOpts.format === k ? 'on' : '', 'aria-pressed': String(exportOpts.format === k), onclick: () => { exportOpts.format = k; render(); } }, FORMATS[k].long)))));
+      if (plan.format === 'dst') out.push(h('div', { class: 'callout' }, 'DST is a second file type the machine reads, for when a PES file gives trouble. It holds the same stitches but no thread colours: the machine shows colours of its own, so go by the thread order in the stitch-out guide.'));
+
+      const c = plan.check;
+      if (c && !c.ok) {
+        out.push(h('div', { class: 'callout bad', id: 'export-check' },
+          h('b', null, 'These files did not pass the check, so they cannot be downloaded. '),
+          'Each finished file is read back and compared with the design. Please report this, with the saved project, so it can be fixed.',
+          h('ul', null, c.files.flatMap((f) => f.errors.map((e) => h('li', null, `${f.name}: ${e}`))))));
+      } else if (c) {
+        const warn = c.files.flatMap((f) => f.warnings.map((w) => `${f.name}: ${w}`));
+        out.push(h('details', { class: 'callout info check', id: 'export-check' },
+          h('summary', null, h('b', null, plan.files.length > 1 ? 'All files checked. ' : 'File checked. '),
+            `Read back after writing: size, stitches, colour steps${plan.multi && plan.files.length > 1 ? ', inside the machine’s area, and lined up between hoop positions.' : ' and inside the machine’s area.'}`),
+          h('ul', null, c.files.map((f) => h('li', null,
+            `${f.name}: ${f.facts.stitches.toLocaleString()} stitches in ${f.facts.blocks} colour step${f.facts.blocks === 1 ? '' : 's'}, ${mm(f.facts.width)} × ${mm(f.facts.height)} mm, shortest stitch ${mm(f.facts.shortest)} mm, longest move ${mm(f.facts.longestMove, 0)} mm${f.facts.deviation !== undefined ? `, placed within ${mm(Math.max(f.facts.deviation, 0.5), 2)} mm of the design` : ''}.`))),
+          h('p', { class: 'note', style: { margin: '4px 0 0' } }, 'The check reads the files the way the format is documented and the way Brother’s own files are laid out. It cannot stand in for a test on your machine.')));
+        if (warn.length) out.push(h('div', { class: 'callout', id: 'export-warn' }, h('b', null, 'Worth a look: '), h('ul', null, warn.map((w) => h('li', null, w)))));
+      }
 
       if (plan.multi) {
         const n = plan.files.length;
@@ -297,9 +313,9 @@ export function exportDialog() {
             h('div', { class: 't' }, plan.multi ? [`Step ${i + 1}`, h('span', { class: `pos-tag ${f.field.id}` }, f.field.label)] : 'Design'),
             h('div', { class: 'fn' }, f.name),
             h('div', null, `${f.stats.stitches.toLocaleString()} stitches`),
-            h('div', null, `${mm(f.stats.width)} × ${mm(f.stats.height)} mm`),
+            h('div', { title: f.tackStop ? 'With its two corner tacks every file is the size of the whole sewing area. The machine should show this size.' : 'The machine should show this size.' }, `${mm(f.stats.width)} × ${mm(f.stats.height)} mm on the machine`),
             chips(f.colors.slice(f.tackStop ? 1 : 0)),
-            h('button', { class: 'btn outline small', onclick: () => download(f.name, f.bytes) }, icon('import'), 'Download'))))));
+            h('button', { class: 'btn outline small', disabled: !ok, onclick: () => download(f.name, f.bytes) }, icon('import'), 'Download'))))));
 
       if (plan.multi) {
         const tacks = h('input', { type: 'checkbox', checked: exportOpts.tacks });
@@ -320,7 +336,7 @@ export function exportDialog() {
         });
         out.push(
           h('label', { class: 'opt' }, tacks, h('span', null, 'Add positioning tacks (recommended)',
-            h('small', null, 'Two tiny knots in opposite corners at the start of each file. They make the machine place every file in exactly the same spot, so the sections line up. The machine stops after them so you can snip the thread between them.'))),
+            h('small', null, 'Two small marks in opposite corners at the start of each file. They make the machine place every file in exactly the same spot, so the sections line up. They are a step of their own: the machine stops after them so you can snip the thread between them.'))),
           !exportOpts.tacks ? h('div', { class: 'callout' }, 'Without tacks the machine centres each file by itself. Before sewing each file you must move the pattern on the machine screen by the amounts in the stitch-out guide.') : null,
           h('label', { class: 'opt' }, keep, h('span', null, 'Keep my exact sewing order',
             h('small', null, 'Off: parts that do not touch are regrouped so the hoop moves as few times as possible. Overlapping parts always keep their order.'))),
@@ -329,7 +345,7 @@ export function exportDialog() {
             h('div', { class: 'row' }, h('span', { class: 'lbl', style: { flex: '0 0 190px' } }, 'Safety margin at the edges'), h('div', { class: 'unit', 'data-unit': 'mm' }, margin)),
             h('p', { class: 'note' }, 'The SA434 / EF71 positions are 36 mm apart. If a test sew-out shows a small gap or overlap where sections meet, nudge the distance by that amount and export again.')));
       }
-      out.push(h('p', { class: 'note' }, 'To send a file to your machine with Artspira: in the app open My Creations, tap +, choose Import External Files and pick the .pes file. Thread colours are the nearest Brother colours.'));
+      out.push(h('p', { class: 'note' }, `To send a file to your machine with Artspira: in the app open My Creations, tap +, choose Import External Files and pick the .${fmt.ext} file. ${plan.format === 'dst' ? 'DST files carry no thread colours.' : 'Thread colours are the nearest Brother colours.'} Files exported before this version should be exported again: they placed the design wrongly on some machines.`));
     }
 
     body.replaceChildren(...out.flat().filter(Boolean));
@@ -341,9 +357,9 @@ export function exportDialog() {
       if (canShareFiles()) foot.push(h('button', { class: 'btn outline', onclick: () => shareFiles(files(), design.name) }, icon('share'), 'Share'));
       if (many) {
         foot.push(h('button', { class: 'btn outline', onclick: () => download(`${plan.base}.zip`, makeZip([...files(), guideFile()]), 'application/zip') }, 'Download as ZIP'));
-        foot.push(h('button', { class: 'btn primary', onclick: () => { plan.files.forEach((f, i) => setTimeout(() => download(f.name, f.bytes), i * 450)); toast(`Downloading ${plan.files.length} PES files…`); } }, icon('import'), `Download ${plan.files.length} files`));
+        foot.push(h('button', { class: 'btn primary', onclick: () => { plan.files.forEach((f, i) => setTimeout(() => download(f.name, f.bytes), i * 450)); toast(`Downloading ${plan.files.length} ${fmt.name} files…`); } }, icon('import'), `Download ${plan.files.length} files`));
       } else {
-        foot.push(h('button', { class: 'btn primary', onclick: () => download(plan.files[0].name, plan.files[0].bytes) }, icon('import'), 'Download PES'));
+        foot.push(h('button', { class: 'btn primary', onclick: () => download(plan.files[0].name, plan.files[0].bytes) }, icon('import'), `Download ${fmt.name}`));
       }
     } else {
       foot.push(h('button', { class: 'btn outline', onclick: () => dlg.close() }, 'Close'));
@@ -411,19 +427,26 @@ function helpBody() {
     h('ul', null,
       h('li', null, 'The hoop is 100 × 172 mm, but the machine sews 100 × 100 mm at a time. The hoop clips on in three positions: ', h('span', { class: 'pos-tag top' }, 'Top'), ' ', h('span', { class: 'pos-tag middle' }, 'Middle'), ' ', h('span', { class: 'pos-tag bottom' }, 'Bottom'), ', shown by the brackets next to the hoop.'),
       h('li', null, 'The grey bar with round pegs marked ', h('b', null, 'Machine side'), ' is the side of the hoop that clips onto the machine’s embroidery arm: the left side of the upright hoop. Use it to see which way round your design sits on the real hoop, and choose where it is on screen with Machine side in the Design panel.'),
-      h('li', null, h('b', null, 'Export PES'), ' splits the design into one file per position and tells you the order. Parts too tall for one position are divided where two positions overlap.'),
+      h('li', null, h('b', null, 'Export'), ' splits the design into one file per position and tells you the order. Parts too tall for one position are divided where two positions overlap.'),
       h('li', null, h('b', null, 'Portrait or landscape: '), 'for a design that is wider than it is tall, set ', h('b', null, 'Hoop view'), ' to Landscape in the Design panel. The hoop is then drawn lying down and you draw the design the right way up.'),
       h('li', null, h('b', null, 'Which way round: '), 'the hoop goes onto different things in different ways, so ', h('b', null, 'Machine side'), ' in the Design panel lets you look at it from all four sides: Left (as it sits on the machine), Top, Right or Bottom. View → Turn the hoop a quarter turn steps through them. Pick the one where your design reads the right way up. Your drawing stays as it is on screen when the hoop turns; tap ', h('b', null, 'Turn the design too'), ' in the message if it should turn with the hoop. Export turns the files back to match the machine and tells you how the design sits on the real hoop.'),
       h('li', null, 'Hoop the fabric once. Sew the first file, move the hoop to the next position on the machine (do not unhoop the fabric), then sew the next file.'),
-      h('li', null, 'Each file begins with two tiny ', h('b', null, 'positioning tacks'), ' in opposite corners. The machine centres every file it loads; the tacks make each file exactly the same size so the sections land in the right place. The machine stops after them so you can snip the thread between the two. Do not move or resize the pattern on the machine screen.'),
+      h('li', null, 'Each file begins with two small ', h('b', null, 'positioning tacks'), ' in opposite corners. The machine centres every file it loads; the tacks make each file exactly the size of the whole sewing area, so the sections land in the right place. That is why the machine shows the same size (98 × 98 mm) for every file. The tacks are a colour step of their own (shown as Silver or Gray): the machine stops after them so you can snip the thread between the two. You do not need to change thread for them. Do not move or resize the pattern on the machine screen.'),
       h('li', null, 'Sew a test on scrap fabric the first time. If sections are slightly apart or overlapping, adjust “Distance between positions” under Hoop fine-tuning in the export window.')),
+    h('h4', null, 'Export: file types and the file check'),
+    h('ul', null,
+      h('li', null, h('b', null, 'PES'), ' is the Brother file type and keeps the thread colours. ', h('b', null, 'DST'), ' is a second type the machine also reads: the same stitches, but no thread colours, so go by the thread order in the stitch-out guide. Try DST if a PES file gives trouble on your machine.'),
+      h('li', null, 'Every finished file is read back and compared with your design before you can download it: its size, the number of stitches, the colour steps, that every stitch is inside the 100 × 100 mm the machine can sew, and that the hoop positions line up. The result is shown at the top of the export window.'),
+      h('li', null, 'Stitches shorter than 0.4 mm are left out when the file is written, and no stitch is sewn twice in the same hole: very short stitches make thread pile up under the fabric.'),
+      h('li', null, h('b', null, 'Check on the machine: '), 'after loading a file, the machine should show the size named in the stitch-out guide and the whole picture. If it shows another size or part of the picture is missing, do not sew that file.'),
+      h('li', null, 'Files exported before this check was added should be exported again.')),
     h('h4', null, 'Getting files into Artspira'),
     h('ol', null,
-      h('li', null, 'Export and save the .pes file(s) to your phone or tablet (on a computer, send them to your phone, for example through a cloud drive or email).'),
+      h('li', null, 'Export and save the .pes (or .dst) file(s) to your phone or tablet (on a computer, send them to your phone, for example through a cloud drive or email).'),
       h('li', null, 'In Artspira open ', h('b', null, 'My Creations'), ', tap ', h('b', null, '+'), ' and choose ', h('b', null, 'Import External Files'), '.'),
-      h('li', null, 'Pick the .pes file, then transfer it to the machine as usual. Import each split file separately and sew them in the numbered order.')),
+      h('li', null, 'Pick the file, then transfer it to the machine as usual. Import each split file separately and sew them in the numbered order.')),
     h('h4', null, 'Saving'),
-    h('p', null, 'Your work is kept automatically in this browser. Use File → Save project to keep a copy as a file (it can be opened again and stays fully editable). PES files hold stitches only.'),
+    h('p', null, 'Your work is kept automatically in this browser. Use File → Save project to keep a copy as a file (it can be opened again and stays fully editable). PES and DST files hold stitches only.'),
     h('h4', null, 'Keyboard'),
     h('p', null, K('V'), ' select · ', K('S'), ' stitches · ', K('A'), ' reshape · ', K('L'), ' line · ', K('F'), ' fill · ', K('D'), ' draw · ', K('R'), ' box · ', K('E'), ' oval · ', K('T'), ' text · ', K('M'), ' punch · ', K('H'), ' or hold ', K('Space'), ' move view'),
     h('p', null, K('Ctrl', 'Z'), ' undo · ', K('Ctrl', 'Y'), ' redo · ', K('Ctrl', 'D'), ' duplicate · ', K('Ctrl', 'A'), ' select all · ', K('Ctrl', 'E'), ' export · ', K('+', '−'), ' zoom · ', K('0'), ' fit hoop · ', K('Enter'), ' finish · ', K('Esc'), ' cancel'),

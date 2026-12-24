@@ -182,18 +182,24 @@ function splitWith(runs, fields, { keepOrder = false, joinDist = 30, locks = tru
   return { sections, problems, cutCount, unitCount: n, forcedOrder };
 }
 
-// Positioning tacks: two tiny knots in opposite corners of the usable window. Brother machines
+// Positioning tacks: two small marks in opposite corners of the usable window. Brother machines
 // centre whatever they load, so giving every section the same outer extent keeps the sections
 // lined up with each other when the hoop is moved between positions.
 // `flip` uses the other pair of corners (top-right and bottom-left).
+// Each mark is three stitches of 1.2 to 1.7 mm: big enough to sew cleanly and to pick out later.
 export function tackRuns(field, color, flip = false) {
-  const w = field.halfW, h = field.halfH, s = 8, k = flip ? -1 : 1;
+  const w = field.halfW, h = field.halfH, s = 12, k = flip ? -1 : 1;
   const tack = (sx, sy) => {
     const x = field.cx + sx * w, y = field.cy + sy * h;
     return { color, tack: true, pts: [{ x, y }, { x: x - sx * s, y }, { x, y: y - sy * s }, { x, y }] };
   };
   return [tack(-k, -1), tack(k, 1)];
 }
+
+// The tacks are a colour block of their own, in a different colour from the stitching that
+// follows, so that every machine and every program treats the two as separate steps and stops in
+// between. (On the machine this only names the step: the tacks are sewn in whatever thread is in.)
+export const tackColor = (next) => (next === 16 ? 39 : 16); // Silver, or Gray before silver thread
 
 // Pick the pair of corners whose tacks stay clear of the design, so they are easy to pick out later.
 export function tackFlip(field, sections, clear = 40) {
@@ -216,6 +222,6 @@ export function tackFlip(field, sections, clear = 40) {
 export function sectionRuns(section, { tacks = true, flip = false } = {}) {
   if (!tacks || !section.runs.length) return section.runs.slice();
   const first = section.runs[0];
-  const t = tackRuns(section.field, first.color, flip);
+  const t = tackRuns(section.field, tackColor(first.color), flip);
   return [...t, { ...first, stopBefore: true }, ...section.runs.slice(1)];
 }

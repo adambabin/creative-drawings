@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { genRun, genSatin, genFill, fillRuns, joinRuns } from '../js/core/stitchgen.js';
-import { writePES, readPES, runsToCommands, commandStats, STITCH } from '../js/core/pes.js';
+import { genRun, genSatin, genFill, fillRuns, joinRuns, addLocks } from '../js/core/stitchgen.js';
+import { writePES, readPES, decodePES, runsToCommands, cleanStitches, commandStats, STITCH, JUMP, END, MIN_STITCH } from '../js/core/pes.js';
 import { hoopGeometry, toHoop, fromHoop, canTurn, turnOf, MACHINE_SIDE } from '../js/core/hoops.js';
 import { planExport, guideText } from '../js/app/exporting.js';
 import { splitRuns, sectionRuns, tackRuns, tackFlip } from '../js/core/split.js';
@@ -78,10 +78,73 @@ test('PES files round-trip through our own reader', () => {
   assert.equal(back.name, 'roundtri');
   assert.equal(back.blocks.length, 2);
   assert.deepEqual(back.blocks.map((b) => b.color), [5, 20]);
-  const want = cmds.filter((c) => c[2] === STITCH).map((c) => [c[0], c[1]]);
+  // a file is read back centred, the way a machine places it
+  const st = commandStats(cmds, colors);
+  const cx = (st.bounds[0] + st.bounds[2]) / 2, cy = (st.bounds[1] + st.bounds[3]) / 2;
+  const want = cmds.filter((c) => c[2] === STITCH).map((c) => [c[0] - cx, c[1] - cy]);
   const got = back.blocks.flatMap((b) => b.stitches.map((s) => [s.x, s.y]));
   assert.deepEqual(got, want);
   assert.equal(back.blocks[0].stitches.filter((s) => s.j).length, 1, 'jump between the two red runs survives');
+});
+
+test('PES stitch list is written the way Brother machines read it', () => {
+  // a design drawn off-centre, starting neither at its left nor at its top edge
+  const runs = [
+    { color: 5, pts: [{ x: 40, y: -30 }, { x: -210, y: 55 }, { x: 15, y: 300 }] },
+    { color: 20, pts: [{ x: 330, y: 0 }, { x: 330, y: 60 }, { x: 300, y: 90 }] },
+    { color: 20, pts: [{ x: -100, y: 200 }, { x: -60, y: 200 }] },
+  ];
+  const { cmds, colors } = runsToCommands(runs);
+  const st = commandStats(cmds, colors);
+  assert.deepEqual(st.bounds, [-210, -30, 330, 300]);
+  const f = decodePES(writePES(cmds, colors, 'origin'));
+  assert.equal(f.hoop, 0, 'a design that fits is marked for the 100 x 100 mm hoop');
+  assert.deepEqual([f.width, f.height], [540, 330]);
+  // the two words in front of the stitches: the first stitch, counted from the top-left corner of the box
+  assert.deepEqual(f.words, [0x9000 | (40 + 210), 0x9000 | (-30 + 30)]);
+  assert.deepEqual(f.start, { x: 250, y: 0 });
+  // so every needle point lies inside the box the header announces, touching all four sides
+  assert.deepEqual(f.bounds, { x0: 0, y0: 0, x1: 540, y1: 330 });
+  const want = cmds.filter((c) => c[2] === STITCH).map((c) => [c[0] + 210, c[1] + 30]);
+  assert.deepEqual(f.blocks.flat().map((q) => [q.x, q.y]), want);
+  // the stitch list opens with the needle going down on the spot, as in Brother's own files
+  assert.deepEqual([f.records[0].kind, f.records[0].dx, f.records[0].dy], ['stitch', 0, 0]);
+  // moves: flag 0x10 right after a colour change, 0x20 inside a colour, each followed by a landing stitch
+  const kinds = f.records.map((r) => (r.kind === 'move' ? `move${r.flag.toString(16)}` : r.kind));
+  assert.deepEqual(kinds.filter((k) => k !== 'stitch'), ['color', 'move10', 'move20']);
+  f.records.forEach((r, i) => { if (r.kind === 'move') assert.deepEqual([f.records[i + 1].kind, f.records[i + 1].dx, f.records[i + 1].dy], ['stitch', 0, 0]); });
+  assert.deepEqual(f.colors, [5, 20]);
+  assert.ok(f.ended && f.thumbBytes === 3 * 228, 'stitch list ends, one picture per colour plus the overview');
+
+  // a design too big for the small hoop says so; a very long move is written in several records
+  const big = runsToCommands([{ color: 2, pts: [{ x: -1400, y: 0 }, { x: -1300, y: 0 }] }, { color: 2, pts: [{ x: 1300, y: 900 }, { x: 1400, y: 900 }] }]);
+  const g = decodePES(writePES(big.cmds, big.colors, 'big'));
+  assert.equal(g.hoop, 1);
+  const moves = g.records.filter((r) => r.kind === 'move');
+  assert.equal(moves.length, 3);
+  assert.ok(moves.every((m) => Math.abs(m.dx) <= 1200 && Math.abs(m.dy) <= 1200));
+  assert.deepEqual([moves.reduce((n, m) => n + m.dx, 0), moves.reduce((n, m) => n + m.dy, 0)], [2600, 900]);
+  assert.deepEqual(g.bounds, { x0: 0, y0: 0, x1: 2800, y1: 900 });
+});
+
+test('export leaves out stitches too short to sew cleanly', () => {
+  // a line with needle holes 0.1 - 0.3 mm apart in the middle, and a doubled start
+  const pts = [{ x: 0, y: 0 }, { x: 0.4, y: 0.2 }, { x: 25, y: 0 }, { x: 26, y: 0 }, { x: 28, y: 0 }, { x: 29.4, y: 0 }, { x: 50, y: 0 }, { x: 75, y: 0 }, { x: 76, y: 1 }];
+  const clean = cleanStitches(pts);
+  assert.deepEqual(clean, [{ x: 0, y: 0 }, { x: 25, y: 0 }, { x: 29, y: 0 }, { x: 50, y: 0 }, { x: 76, y: 1 }], 'short stitches merge, both ends stay where they were');
+  for (let i = 1; i < clean.length; i++) assert.ok(Math.hypot(clean[i].x - clean[i - 1].x, clean[i].y - clean[i - 1].y) >= MIN_STITCH);
+  // generated stitches with locks: nothing below 0.4 mm is left, and the tie stitches survive
+  const run = addLocks(genRun([{ x: 0, y: 0 }, { x: 300, y: 40 }, { x: 310, y: 300 }], { len: 25 }));
+  const { cmds, merged } = runsToCommands([{ color: 5, pts: run }]);
+  assert.equal(merged, 0, 'ordinary stitching is not touched');
+  const st = cmds.filter((c) => c[2] === STITCH);
+  assert.equal(st.length, run.length);
+  // two runs that meet end to start are sewn straight through, without a jump or a doubled stitch
+  const joined = runsToCommands([{ color: 5, pts: [{ x: 0, y: 0 }, { x: 30, y: 0 }] }, { color: 5, pts: [{ x: 31, y: 1 }, { x: 60, y: 0 }] }, { color: 5, pts: [{ x: 64, y: 3 }, { x: 90, y: 0 }] }]);
+  assert.deepEqual(joined.cmds.map((c) => c[2]), [JUMP, STITCH, STITCH, STITCH, STITCH, STITCH, END]);
+  assert.deepEqual(joined.cmds.filter((c) => c[2] === STITCH).map((c) => c[0]), [0, 30, 60, 64, 90]);
+  // a run that is nothing but one spot is left out
+  assert.equal(runsToCommands([{ color: 5, pts: [{ x: 5, y: 5 }, { x: 5.2, y: 5.1 }, { x: 5, y: 5 }] }]).cmds.length, 0);
 });
 
 test('multi-position hoop geometry (SA434 / EF71)', () => {
@@ -154,10 +217,17 @@ test('section files are centred on their hoop position by the corner tacks', () 
   const { cmds, colors } = runsToCommands(withTacks, { dx: -sec.field.cx, dy: -sec.field.cy });
   const st = commandStats(cmds, colors);
   assert.deepEqual(st.bounds, [-490, -490, 490, 490], 'extent is symmetric about the window centre');
-  assert.deepEqual(colors, [5, 5], 'tacks are their own stop in the same thread');
+  assert.deepEqual(colors, [16, 5], 'tacks are a colour block of their own, in another colour than the stitching');
+  assert.deepEqual(runsToCommands(sectionRuns({ ...sec, runs: sec.runs.map((u) => ({ ...u, color: 16 })) }, { tacks: true })).colors, [39, 16]);
   const bytes = writePES(cmds, colors, 'sec');
   const back = readPES(bytes);
   assert.equal(back.blocks.length, 2);
+  // read back, the design sits exactly where it was drawn, measured from the middle of the window
+  const want = cmds.filter((c) => c[2] === STITCH).map((c) => [c[0], c[1]]);
+  assert.deepEqual(back.blocks.flatMap((b) => b.stitches.map((q) => [q.x, q.y])), want);
+  const f = decodePES(bytes);
+  assert.deepEqual([f.width, f.height, f.hoop], [980, 980, 0]);
+  assert.deepEqual(f.blocks[0].length, 8, 'the first block is the two tacks and nothing else');
 });
 
 test('zip writer', () => {

@@ -162,6 +162,11 @@ input[type='number']::-webkit-outer-spin-button, input[type='number']::-webkit-i
 .callout { font-size: 12.5px; line-height: 1.45; border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--warn-soft); color: #7a4100; }
 .callout.info { background: #eef5f4; color: #17524a; }
 .callout.bad { background: #fdecea; color: #8e2a1f; }
+.callout ul { margin: 6px 0 0; padding-left: 18px; }
+.callout li { margin: 2px 0; overflow-wrap: anywhere; }
+details.callout > summary { cursor: pointer; }
+details.callout > summary::marker { color: currentColor; }
+.field .seg { flex: 1; max-width: 320px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 13px; margin: 0; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; font-variant-numeric: tabular-nums; }

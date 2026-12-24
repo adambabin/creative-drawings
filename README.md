@@ -22,7 +22,9 @@ Nothing is uploaded anywhere: designs stay in the browser (autosaved) and in the
 - **Trace a picture**: a PNG or JPEG is turned into stitched parts automatically. Thin strokes
   become centre-line stitching that is sewn without jumps where lines meet, solid areas become
   filled shapes, and each colour is matched to the closest thread. Choose the number of colours,
-  the size, and fill stitch or satin; every traced part stays editable.
+  the size, and fill stitch or satin; every traced part stays editable. The parts are put in a
+  short sewing route: where a picture holds several drawings, each one is finished before the
+  next, so the jumps to trim stay short (*View → Show jumps between parts* draws them).
 - **Edit individual stitches**: pick the *Stitches* tool to drag needle points, select several, add,
   delete, nudge by 0.1 mm, turn a stitch into a jump, split a part in two, or "punch" stitches one
   click at a time.

@@ -390,7 +390,7 @@ function helpBody() {
       h('li', null, h('b', null, 'Preview'), ' plays the stitch-out so you can watch how it will sew.')),
     h('h4', null, 'Tracing a picture'),
     h('ul', null,
-      h('li', null, h('b', null, 'File → Trace a picture'), ' turns a PNG or JPEG into stitches. Thin strokes become stitched lines, solid areas become filled shapes, and every colour gets the closest thread. Simple pictures work best: clip art, logos and line drawings.'),
+      h('li', null, h('b', null, 'File → Trace a picture'), ' turns a PNG or JPEG into stitches. Thin strokes become stitched lines, solid areas become filled shapes, and every colour gets the closest thread. Simple pictures work best: clip art, logos and line drawings. Lines that do not touch are joined by a jump to trim; the parts are sewn in a short route, one drawing after the other, to keep those jumps short (View → Show jumps between parts draws them).'),
       h('li', null, 'In the trace window, choose how many thread colours to use, tap a colour to leave it out, set the size, and pick the stitches: fill stitch or satin for shapes; line, triple or satin for lines. ', h('b', null, 'Outlines'), ' traces only the edges, ', h('b', null, 'Filled shapes'), ' fills everything.'),
       h('li', null, 'Every traced piece is a normal part afterwards: tap it to change its stitch type or colour, reshape it, or edit single stitches. To change several at once, drag a box around them (or Shift-click) with the Select tool.'),
       h('li', null, h('b', null, 'Trace by hand instead'), ' only shows the picture under the hoop so you can draw over it yourself.')),

@@ -4,7 +4,7 @@ import { S, onRefresh, refresh, checkpoint, undo, redo, canUndo, canRedo, setDes
 import { h, icon, popover, closePopover, toast, mm } from './dom.js';
 import { initView, resize, resized, draw, fitView, isFitted, zoomAt, viewSize, geom, outOfHoop } from './render.js';
 import * as T from './tools.js';
-import { renderSide, setOpenText, turnHoop } from './panels.js';
+import { renderSide, setOpenText, turnHoop, optimizeOrder } from './panels.js';
 import { textDialog, exportDialog, helpDialog, welcomeDialog, loadExample } from './dialogs.js';
 import { pickFile, importFile, saveProject, initDrop } from './io.js';
 import { machineRuns } from './exporting.js';
@@ -57,6 +57,7 @@ function viewMenu(anchor) {
     toggle('jumps', 'Show jumps between parts'),
     toggle('backdrop', 'Tracing picture'),
     '-',
+    { label: 'Optimize sewing order', icon: 'route', run: () => optimizeOrder() },
     { label: 'Turn the hoop a quarter turn', icon: 'rotate', run: () => turnHoop(turnOf(S.design.turn) + 1) },
     { label: 'Fit hoop to screen', icon: 'fit', run: () => { fitView(); refresh(); } },
     { label: 'Zoom in', icon: 'plus', run: () => zoomBy(1.4) },

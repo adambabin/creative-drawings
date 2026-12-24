@@ -62,6 +62,7 @@ const ICONS = {
   hoop: '<rect x="6" y="3" width="12" height="18" rx="3"/><path d="M6 9h12M6 15h12" stroke-dasharray="2 2"/>',
   flipH: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7L4 12l5 5zM15 7l5 5-5 5z"/>',
   flipV: '<path d="M3 12h18" stroke-dasharray="2 2"/><path d="M7 9l5-5 5 5zM7 15l5 5 5-5z"/>',
+  route: '<circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h7.500a3 3 0 000-6h-5a3 3 0 010-6H17"/>',
   rotate: '<path d="M20 12a8 8 0 11-3-6.200"/><path d="M20 4v5h-5"/>',
   center: '<circle cx="12" cy="12" r="3"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>',
   split: '<path d="M4 12h6M14 12h6M12 4v16" stroke-dasharray="0"/><path d="M10 8l-4 4 4 4M14 8l4 4-4 4"/>',

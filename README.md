@@ -25,6 +25,12 @@ Nothing is uploaded anywhere: designs stay in the browser (autosaved) and in the
   the size, and fill stitch or satin; every traced part stays editable. The parts are put in a
   short sewing route: where a picture holds several drawings, each one is finished before the
   next, so the jumps to trim stay short (*View → Show jumps between parts* draws them).
+- **Optimize sewing order**: one button (above the *Sew order* list, and in the *View* menu) puts
+  the parts of any design in a better order. Parts with the same thread are sewn together where
+  that is possible, and the jumps between parts are made as short as they can be: lines are
+  started at their nearer end, and a part whose lines are scattered over the design is sewn where
+  its lines are. No stitch moves, colours that lie on top of each other keep their order, and
+  Undo brings the old order back.
 - **Edit individual stitches**: pick the *Stitches* tool to drag needle points, select several, add,
   delete, nudge by 0.1 mm, turn a stitch into a jump, split a part in two, or "punch" stitches one
   click at a time.

@@ -1,12 +1,13 @@
 // Right-hand side: context properties and the sew-order list.
 
-import { S, refresh, checkpoint, selected, single, setSelection, objById, scheduleSave } from './store.js';
+import { S, refresh, checkpoint, undo, selected, single, setSelection, objById, scheduleSave } from './store.js';
 import { h, icon, popover, closePopover, toast, mm } from './dom.js';
 import { THREADS, threadHex, threadName } from '../core/threads.js';
 import { DEFAULTS } from '../core/stitchgen.js';
 import { regenerate, transformObject, objectBBox, cloneObject, textToPath, objectRuns, makeStitches, designStats, satinAngle } from '../core/model.js';
 import { translateM, scaleM, rotateM } from '../core/geom.js';
 import { HOOPS, turnOf, MACHINE_SIDE } from '../core/hoops.js';
+import { optimizeDesign } from '../core/optimize.js';
 import { geom, fitView, outOfHoop } from './render.js';
 import * as T from './tools.js';
 import { traceDialog } from './tracing.js';
@@ -181,6 +182,25 @@ function turnDesign(quarters) {
   const m = rotateM((quarters * Math.PI) / 2);
   for (const o of S.design.objects) transformObject(o, m);
   refresh();
+}
+
+// ---------------------------------------------------------------- sewing order
+// Put the parts in a better sewing order: fewer thread changes, shorter jumps to trim. Nothing moves, and colours
+// that lie on top of each other keep their order.
+export function optimizeOrder() {
+  const d = S.design;
+  if (d.objects.filter((o) => o.stitches.length).length < 2) { toast('There is nothing to optimize yet: this needs at least two parts.'); return; }
+  const res = optimizeDesign(d.objects);
+  if (!res.changed) { toast('The sewing order is already as good as I can make it.', '', null, 'optimize'); return; }
+  checkpoint();
+  d.objects = res.objects;
+  setSelection(S.sel.filter((id) => d.objects.some((o) => o.id === id)));
+  refresh();
+  const { before, after } = res;
+  const said = [`${mm(after.length, 0)} mm of jump thread instead of ${mm(before.length, 0)} mm`];
+  if (after.changes < before.changes) said.push(`${after.changes} thread change${after.changes === 1 ? '' : 's'} instead of ${before.changes}`);
+  if (after.jumps !== before.jumps) said.push(`${after.jumps} jumps instead of ${before.jumps}`);
+  toast(`Sewing order optimized: ${said.join(', ')}.`, '', { label: 'Undo', run: () => undo() }, 'optimize');
 }
 
 // ---------------------------------------------------------------- panels
@@ -473,6 +493,8 @@ function listPanel() {
         h('button', { class: 'btn small icon', title: 'Sew later', disabled: !S.sel.length || null, onclick: () => move(1) }, icon('down')),
         h('button', { class: 'btn small icon', title: 'Duplicate', disabled: !S.sel.length || null, onclick: () => T.duplicateSelection() }, icon('copy')),
         h('button', { class: 'btn small icon', title: 'Delete', disabled: !S.sel.length || null, onclick: () => T.deleteSelection() }, icon('trash')))),
+    objs.length > 1 ? h('div', { class: 'btn-row', style: { margin: '0 0 8px' } },
+      btn('Optimize sewing order', optimizeOrder, { icon: 'route', title: 'Put the parts in an order with fewer thread changes and shorter jumps to trim. Nothing moves; colours that lie on top of each other keep their order.' })) : null,
     objs.length ? h('ol', { class: 'olist' }, items) : h('div', { class: 'empty' }, 'Nothing here yet. Parts are sewn from the top of this list to the bottom.'));
 }
 

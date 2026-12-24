@@ -9,11 +9,15 @@
 import { pathLength } from './geom.js';
 
 // chains: [{ pts, closed }]
-// Returns one array per network: [{ pts, closed, cover, travelled }]
+// from:   where the needle is before the first line (optional). Without it the sewing starts with
+//         the first chain, at its first point where that is possible.
+// Returns one array per network: [{ pts, closed, cover, travelled, i, rev }]
 //   cover: false  = plain travel run that a later pass over the same line will hide
 //   travelled     = this line already has a travel run under it (it can do without underlay)
-export function routeChains(chains, tol = 5) {
-  const items = chains.filter((c) => c.pts && c.pts.length >= 2);
+//   i, rev        = which of the chains this is, and whether it is sewn from its last point to its first
+export function routeChains(chains, tol = 5, from = null) {
+  const items = [];
+  chains.forEach((c, i) => { if (c.pts && c.pts.length >= 2) items.push({ pts: c.pts, closed: c.closed, i }); });
   if (!items.length) return [];
 
   // nodes: end points that coincide (within tol)
@@ -35,7 +39,7 @@ export function routeChains(chains, tol = 5) {
   const edges = items.map((c) => {
     const a = nodeAt(c.pts[0]);
     const b = c.closed ? a : nodeAt(c.pts[c.pts.length - 1]);
-    return { a, b, pts: c.pts, closed: !!c.closed, len: pathLength(c.pts, !!c.closed), dup: false };
+    return { a, b, pts: c.pts, closed: !!c.closed, len: pathLength(c.pts, !!c.closed), dup: false, i: c.i };
   });
 
   // networks
@@ -92,14 +96,51 @@ export function routeChains(chains, tol = 5) {
     plans.push({ ids, adj });
   }
 
-  // walk each network (Hierholzer), starting near where the previous one ended
+  // where each network can start, and where the needle is when it is done
+  for (const plan of plans) {
+    const { adj } = plan;
+    const degree = (n) => { let d = 0; for (const i of adj.get(n)) d += (edges[i].a === edges[i].b ? 2 : 1) * (edges[i].dup ? 2 : 1); return d; };
+    const odd = [...adj.keys()].filter((n) => degree(n) % 2 === 1);
+    plan.starts = odd.length ? odd : [...adj.keys()];
+    plan.end = (n) => (odd.length === 2 ? (n === odd[0] ? odd[1] : odd[0]) : n);
+  }
+  const apart = (n, p) => Math.hypot(nodes[n].x - p.x, nodes[n].y - p.y);
+  const closest = (list, p) => { let bd = Infinity, best = list[0]; for (const n of list) { const d = apart(n, p); if (d < bd) { bd = d; best = n; } } return best; };
+
+  // the order of the networks: always on to the one closest to where the needle is now
+  const order = [];
+  {
+    const todo = plans.slice();
+    const next = (p) => {
+      let bd = Infinity, bi = -1;
+      todo.forEach((plan, i) => { for (const n of plan.adj.keys()) { const d = apart(n, p); if (d < bd) { bd = d; bi = i; } } });
+      return bi >= 0 ? todo.splice(bi, 1)[0] : null;
+    };
+    let plan = from ? next(from) : todo.shift();
+    let start = from ? closest(plan.starts, from) : plan.starts.includes(edges[0].a) ? edges[0].a : plan.starts[0];
+    while (plan) {
+      order.push({ plan, start });
+      const p = nodes[plan.end(start)];
+      plan = next(p);
+      if (plan) start = closest(plan.starts, p);
+    }
+  }
+  // The order the chains were given in, each network starting with its first chain, is kept instead
+  // where that makes for no more jumping: a part whose lines were put in a good order stays in it.
+  if (!from && plans.length > 1) {
+    const given = [];
+    for (const plan of plans) {
+      const a = edges[plan.ids[0]].a, last = given[given.length - 1];
+      given.push({ plan, start: plan.starts.includes(a) ? a : last ? closest(plan.starts, nodes[last.plan.end(last.start)]) : plan.starts[0] });
+    }
+    const jumps = (list) => { let t = 0; for (let i = 1; i < list.length; i++) t += apart(list[i].start, nodes[list[i - 1].plan.end(list[i - 1].start)]); return t; };
+    if (jumps(given) <= jumps(order)) order.splice(0, order.length, ...given);
+  }
+
+  // walk each network (Hierholzer)
   const out = [];
-  let cursor = null;
-  const first = plans.find((p) => p.ids.includes(0)) || plans[0];
-  const todo = plans.filter((p) => p !== first);
-  let plan = first;
-  while (plan) {
-    const { ids, adj } = plan;
+  for (const { plan, start } of order) {
+    const { ids } = plan;
     const inst = [];
     const at = new Map();
     for (const i of ids) {
@@ -109,13 +150,6 @@ export function routeChains(chains, tol = 5) {
         for (const n of edges[i].a === edges[i].b ? [edges[i].a] : [edges[i].a, edges[i].b]) { if (!at.has(n)) at.set(n, []); at.get(n).push(id); }
       }
     }
-    const deg = (n) => { let d = 0; for (const id of at.get(n)) d += edges[inst[id]].a === edges[inst[id]].b ? 2 : 1; return d; };
-    let starts = [...adj.keys()].filter((n) => deg(n) % 2 === 1);
-    if (!starts.length) starts = [...adj.keys()];
-    let start = starts[0];
-    if (cursor) { let bd = Infinity; for (const n of starts) { const dd = Math.hypot(nodes[n].x - cursor.x, nodes[n].y - cursor.y); if (dd < bd) { bd = dd; start = n; } } }
-    else if (starts.includes(edges[0].a)) start = edges[0].a;
-
     const used = new Uint8Array(inst.length), ptr = new Map();
     const stack = [{ node: start, via: null }], tour = [];
     while (stack.length) {
@@ -139,20 +173,9 @@ export function routeChains(chains, tol = 5) {
       const forward = e.closed || e.a === e.b || step.from === e.a;
       const cover = !e.dup || seen.has(step.edge);
       seen.add(step.edge);
-      passes.push({ pts: forward ? e.pts : e.pts.slice().reverse(), closed: e.closed, cover, travelled: e.dup && cover });
+      passes.push({ pts: forward ? e.pts : e.pts.slice().reverse(), closed: e.closed, cover, travelled: e.dup && cover, i: e.i, rev: !forward });
     }
-    if (passes.length) {
-      out.push(passes);
-      const last = passes[passes.length - 1];
-      cursor = last.closed ? last.pts[0] : last.pts[last.pts.length - 1];
-    }
-    // next: the network that starts closest to where the needle is now
-    plan = null;
-    let bd = Infinity, bi = -1;
-    todo.forEach((p, i) => {
-      for (const n of p.adj.keys()) { const dd = cursor ? Math.hypot(nodes[n].x - cursor.x, nodes[n].y - cursor.y) : 0; if (dd < bd) { bd = dd; bi = i; } }
-    });
-    if (bi >= 0) plan = todo.splice(bi, 1)[0];
+    if (passes.length) out.push(passes);
   }
   return out;
 }

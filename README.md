@@ -22,7 +22,9 @@ Nothing is uploaded anywhere: designs stay in the browser (autosaved) and in the
 - **Trace a picture**: a PNG or JPEG is turned into stitched parts automatically. Thin strokes
   become centre-line stitching that is sewn without jumps where lines meet, solid areas become
   filled shapes, and each colour is matched to the closest thread. Choose the number of colours,
-  the size, and fill stitch or satin; every traced part stays editable.
+  the size, and fill stitch or satin; every traced part stays editable. The parts are put in a
+  short sewing route: where a picture holds several drawings, each one is finished before the
+  next, so the jumps to trim stay short (*View → Show jumps between parts* draws them).
 - **Edit individual stitches**: pick the *Stitches* tool to drag needle points, select several, add,
   delete, nudge by 0.1 mm, turn a stitch into a jump, split a part in two, or "punch" stitches one
   click at a time.
@@ -61,14 +63,22 @@ move each pattern by hand.
 **Always sew a test on scrap fabric first.** If sections come out slightly apart or overlapping on
 your machine, adjust *Distance between positions* under *Hoop fine-tuning* in the export window.
 
-### Portrait or landscape
+### Portrait or landscape, and which way round
 
-For a design that is wider than it is tall, set **Hoop view** to **Landscape** in the Design panel
-(or *View → Lay the hoop on its side*). The hoop is then drawn lying down, with its Top end on the
-right, and you draw the design the right way up. Export turns the files a quarter turn so they
-match the hoop on the machine: the left side of the design ends up at the Bottom end of the hoop.
-The pictures in the export window and the stitch-out guide show the hoop upright, as it sits on
-the machine.
+For a design that is wider than it is tall, set **Hoop view** to **Landscape** in the Design panel.
+The hoop is then drawn lying down, and you draw the design the right way up.
+
+The hoop goes onto different things in different ways, so **Machine side** in the Design panel
+lets you look at it from all four sides: with the side that clips onto the machine on the
+**Left** (as it sits on the machine), at the **Top**, on the **Right** or at the **Bottom**
+(*View → Turn the hoop a quarter turn* steps through them). This works for the 4" × 4" hoop too.
+Pick the one where your design reads the right way up. The drawing stays as it is on screen when
+the hoop turns; choose *Turn the design too* in the message that appears if it should turn with
+the hoop.
+
+Export turns the files back so they match the hoop on the machine, and says how the design sits
+on the real hoop. The pictures in the export window and the stitch-out guide show the hoop
+upright, as it sits on the machine.
 
 ## Getting files into Artspira
 

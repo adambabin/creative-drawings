@@ -10,7 +10,7 @@ import { pickFile, importFile, saveProject, initDrop } from './io.js';
 import { machineRuns } from './exporting.js';
 import { newDesign, designStats } from '../core/model.js';
 import { splitRuns } from '../core/split.js';
-import { HOOPS, canTurn } from '../core/hoops.js';
+import { HOOPS, turnOf } from '../core/hoops.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
@@ -57,7 +57,7 @@ function viewMenu(anchor) {
     toggle('jumps', 'Show jumps between parts'),
     toggle('backdrop', 'Tracing picture'),
     '-',
-    ...(canTurn(S.design.hoop) ? [{ label: S.design.turn ? 'Stand the hoop upright (portrait)' : 'Lay the hoop on its side (landscape)', icon: 'rotate', run: () => turnHoop(!S.design.turn) }] : []),
+    { label: 'Turn the hoop a quarter turn', icon: 'rotate', run: () => turnHoop(turnOf(S.design.turn) + 1) },
     { label: 'Fit hoop to screen', icon: 'fit', run: () => { fitView(); refresh(); } },
     { label: 'Zoom in', icon: 'plus', run: () => zoomBy(1.4) },
     { label: 'Zoom out', icon: 'minus', run: () => zoomBy(1 / 1.4) },
@@ -185,9 +185,9 @@ function showHint(text) {
 
 // Undo and redo can bring back another hoop, or the hoop the other way round: show all of it again.
 function stepHistory(step, none) {
-  const before = `${S.design.hoop}/${!!S.design.turn}`;
+  const before = `${S.design.hoop}/${turnOf(S.design.turn)}`;
   if (!step()) toast(none);
-  else if (before !== `${S.design.hoop}/${!!S.design.turn}`) { fitView(); refresh(); }
+  else if (before !== `${S.design.hoop}/${turnOf(S.design.turn)}`) { fitView(); refresh(); }
   T.updateFloating();
 }
 function doUndo() { stepHistory(undo, 'Nothing to undo.'); }

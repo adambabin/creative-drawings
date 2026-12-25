@@ -9,31 +9,27 @@
 
 import { decodePES, needlePoints, commandBounds, MIN_STITCH } from './pes.js';
 import { decodeDST } from './dst.js';
+import { measureDensity, DENSE_LIMIT } from './density.js';
 
 const mm = (u) => (u / 10).toFixed(1);
-const DENSE_CELL = 10;  // 1 mm
-export const DENSE_LIMIT = 24; // needle holes in one square millimetre before a warning (well-digitised lettering reaches about 17)
+export { DENSE_LIMIT };
 
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 // Things worth knowing about a list of colour blocks of needle points.
 function measure(blocks) {
   let shortest = Infinity, short = 0, zero = 0, n = 0;
-  const cells = new Map();
   for (const b of blocks) {
     for (let i = 0; i < b.length; i++) {
       n++;
-      const k = `${Math.floor(b[i].x / DENSE_CELL)},${Math.floor(b[i].y / DENSE_CELL)}`;
-      cells.set(k, (cells.get(k) || 0) + 1);
       if (i === 0 || b[i].j) continue; // reached by a move: no stitch was sewn on the way
       const d = Math.hypot(b[i].x - b[i - 1].x, b[i].y - b[i - 1].y);
       if (d === 0) zero++;
       else { if (d < shortest) shortest = d; if (d < MIN_STITCH) short++; }
     }
   }
-  let densest = 0;
-  for (const v of cells.values()) if (v > densest) densest = v;
-  return { stitches: n, shortest: Number.isFinite(shortest) ? shortest : 0, short, zero, densest };
+  const { densest, spots } = measureDensity(blocks);
+  return { stitches: n, shortest: Number.isFinite(shortest) ? shortest : 0, short, zero, densest, spots };
 }
 
 function comparePoints(got, want, errors) {
@@ -116,7 +112,7 @@ export function verifyFile(file) {
     }
   } catch (e) {
     errors.push(`The finished file could not be read back: ${e && e.message ? e.message : e}`);
-    return { ok: false, errors, warnings, facts, placed };
+    return { ok: false, errors, warnings, facts, placed, dense: [] };
   }
 
   if (placed.some((b) => !b.length)) errors.push('A colour block has no stitches in it.');
@@ -132,8 +128,11 @@ export function verifyFile(file) {
   Object.assign(facts, { shortest: m.shortest, densest: m.densest, zero: m.zero });
   if (m.zero) errors.push(`${m.zero} stitch${m.zero === 1 ? ' is' : 'es are'} sewn twice in the same hole.`);
   if (m.short) warnings.push(`${m.short} stitch${m.short === 1 ? ' is' : 'es are'} shorter than ${mm(MIN_STITCH)} mm.`);
-  if (m.densest > DENSE_LIMIT) warnings.push(`In one spot the needle goes down ${m.densest} times within a square millimetre. Thread can pile up there: thin out overlapping parts if it does.`);
-  return { ok: !errors.length, errors, warnings, facts, placed };
+  // dense spots: { x, y, n }, counted from the middle of the design box like `placed`
+  const dense = m.spots;
+  if (dense.length === 1) warnings.push(`In one spot the needle goes down ${dense[0].n} times within a square millimetre. Thread can pile up there.`);
+  else if (dense.length) warnings.push(`In ${dense.length} spots the needle goes down more than ${DENSE_LIMIT} times within a square millimetre (up to ${dense[0].n} times). Thread can pile up there.`);
+  return { ok: !errors.length, errors, warnings, facts, placed, dense };
 }
 
 // Do the stitches a machine would sew lie where the design has them?
@@ -198,6 +197,7 @@ export function verifyExport(files, { limit } = {}) {
       r.facts.deviation = dev.worst;
       if (!dev.ok) r.errors.push(`Some stitches are ${mm(dev.worst)} mm away from where the design has them.`);
     }
+    r.dense = r.dense.map((d) => ({ x: d.x + at.x, y: d.y + at.y, n: d.n })); // in the coordinates of `source`
     r.ok = !r.errors.length;
     r.name = file.name;
     return r;

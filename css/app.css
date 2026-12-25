@@ -163,6 +163,9 @@ input[type='number']::-webkit-outer-spin-button, input[type='number']::-webkit-i
 .callout.info { background: #eef5f4; color: #17524a; }
 .callout.bad { background: #fdecea; color: #8e2a1f; }
 .callout ul { margin: 6px 0 0; padding-left: 18px; }
+.callout-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.callout-actions .btn { height: 34px; padding: 0 14px; font-size: 14px; }
+.linkbtn { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .callout li { margin: 2px 0; overflow-wrap: anywhere; }
 details.callout > summary { cursor: pointer; }
 details.callout > summary::marker { color: currentColor; }

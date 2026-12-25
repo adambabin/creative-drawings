@@ -6,6 +6,7 @@ import { writePES, decodePES, runsToCommands, commandStats, commandBounds, needl
 import { writeDST, decodeDST, readDST, dstRecords } from '../js/core/dst.js';
 import { verifyFile, verifyExport, deviation } from '../js/core/verify.js';
 import { planExport, guideText, machineRuns } from '../js/app/exporting.js';
+import { measureDensity, thinDense, DENSE_LIMIT } from '../js/core/density.js';
 import { makePath, stitchPreset, newDesign } from '../js/core/model.js';
 
 const sample = () => runsToCommands([
@@ -159,4 +160,102 @@ test('single hoop: one checked file, centred, in either format', () => {
   const f = decodePES(planExport(d, {}).files[0].bytes);
   assert.equal(f.hoop, 0);
   assert.deepEqual([f.bounds.x0, f.bounds.y0, f.bounds.x1, f.bounds.y1], [0, 0, f.width, f.height]);
+});
+
+// ---------------------------------------------------------------- dense spots
+const lineTo = (a, b, step = 25) => { const n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / step)); const out = []; for (let i = 0; i <= n; i++) out.push({ x: Math.round(a.x + ((b.x - a.x) * i) / n), y: Math.round(a.y + ((b.y - a.y) * i) / n) }); return out; };
+// every hole of `after` lies on the line that `before` drew (within 0.1 mm)
+const onPath = (after, before) => after.every((q) => before.some((p, i) => i > 0 && (() => {
+  const a = before[i - 1], vx = p.x - a.x, vy = p.y - a.y, l2 = vx * vx + vy * vy;
+  const t = l2 ? Math.max(0, Math.min(1, ((q.x - a.x) * vx + (q.y - a.y) * vy) / l2)) : 0;
+  return Math.hypot(q.x - (a.x + vx * t), q.y - (a.y + vy * t)) <= 1;
+})()));
+
+test('thinning dense spots: what is left out, and what never is', () => {
+  // 1. lines passing straight through one point: the hole in the middle is left out of the later ones
+  const through = [];
+  for (let k = 0; k < 30; k++) { const a = (k / 30) * Math.PI; through.push(lineTo({ x: Math.round(-200 * Math.cos(a)), y: Math.round(-200 * Math.sin(a)) }, { x: Math.round(200 * Math.cos(a)), y: Math.round(200 * Math.sin(a)) })); }
+  let copy = through.map((L) => L.map((p) => ({ ...p })));
+  assert.ok(measureDensity(copy).densest > DENSE_LIMIT);
+  let r = thinDense(copy);
+  assert.ok(r.removed > 0 && r.after <= DENSE_LIMIT, JSON.stringify(r));
+  assert.equal(measureDensity(copy).densest, r.after, 'the count it reports is the count that is measured');
+  copy.forEach((L, i) => {
+    assert.deepEqual([L[0], L[L.length - 1]], [through[i][0], through[i][through[i].length - 1]], 'both ends of every line stay');
+    assert.ok(onPath(L, through[i]), 'what is left lies on the line that was drawn');
+    for (let k = 1; k < L.length; k++) { const d = Math.hypot(L[k].x - L[k - 1].x, L[k].y - L[k - 1].y); assert.ok(d >= 4 && d <= 121); }
+  });
+
+  // 2. a bold line (sewn three times over) that many others cross: the extra passes go, the line stays
+  const bold = [];
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2, tip = { x: Math.round(60 * Math.cos(a)), y: Math.round(60 * Math.sin(a)) }, o = { x: 3, y: 3 };
+    bold.push([o, tip, o, tip, { x: tip.x * 2, y: tip.y * 2 }]);
+  }
+  copy = bold.map((L) => L.map((p) => ({ ...p })));
+  r = thinDense(copy);
+  assert.ok(r.removed > 0);
+  assert.ok(copy.every((L) => L.length === 5 || L.length === 3), 'a whole there-and-back is left out, never half of one');
+  copy.forEach((L, i) => assert.ok(onPath(L, bold[i])));
+
+  // 3. the tip of a line is never cut off, however dense it is there: out to a point and back
+  const tips = [];
+  for (let k = 0; k < 30; k++) { const a = (k / 30) * Math.PI * 2, far = { x: Math.round(300 * Math.cos(a)), y: Math.round(300 * Math.sin(a)) }, mid = { x: Math.round(8 * Math.cos(a)), y: Math.round(8 * Math.sin(a)) }; tips.push([far, mid, { x: 5, y: 5 }, mid, far]); }
+  copy = tips.map((L) => L.map((p) => ({ ...p })));
+  r = thinDense(copy);
+  assert.equal(r.removed, 0, 'nothing can be left out here without losing part of a line');
+  assert.ok(copy.every((L) => L.length === 5));
+
+  // 4. stitches fanning out from one point are stopped short of it, not removed
+  const fan = [[]];
+  for (let k = 0; k < 60; k++) { const a = (k / 60) * Math.PI * 2; fan[0].push({ x: Math.round(60 * Math.cos(a)) + 5, y: Math.round(60 * Math.sin(a)) + 5 }, { x: 5, y: 5 }); }
+  fan[0].push({ x: 65, y: 5 });
+  copy = fan.map((L) => L.map((p) => ({ ...p })));
+  const n0 = copy[0].length;
+  r = thinDense(copy);
+  assert.ok(r.moved > 0 && r.after < r.before, JSON.stringify(r));
+  assert.equal(copy[0].length, n0 - r.removed);
+  assert.ok(onPath(copy[0], fan[0]));
+
+  // 5. nothing dense: nothing is touched
+  const calm = [lineTo({ x: 0, y: 0 }, { x: 300, y: 40 })];
+  const same = calm.map((L) => L.map((p) => ({ ...p })));
+  assert.deepEqual(thinDense(same), { removed: 0, moved: 0, before: 1, after: 1 });
+  assert.deepEqual(same, calm);
+});
+
+test('Fix it: an export with a dense spot is thinned, checked and still lined up', () => {
+  const d = newDesign();
+  d.name = 'Dense';
+  d.hoop = 'sa434';
+  for (let k = 0; k < 9; k++) {
+    const a = (k / 9) * Math.PI * 2;
+    d.objects.push(makePath({ name: `ray ${k}`, color: 5, stitch: stitchPreset('bean'), paths: [{ pts: [{ x: 0, y: 0 }, { x: Math.cos(a) * 250, y: Math.sin(a) * 250 }], closed: false }] }));
+  }
+  for (const format of ['pes', 'dst']) {
+    const plain = planExport(d, { format });
+    assert.ok(plain.check.ok);
+    assert.equal(plain.dense.length, 1);
+    assert.ok(plain.dense[0].n > DENSE_LIMIT);
+    assert.ok(Math.abs(plain.dense[0].x) <= 10 && Math.abs(plain.dense[0].y) <= 10, 'the spot is where the lines meet');
+    assert.equal(plain.dense[0].ids.length, 9, 'and it names the parts that sew there');
+    assert.match(plain.check.files[0].warnings.join(' '), /In one spot the needle goes down \d+ times/);
+
+    const fixed = planExport(d, { format, thin: true });
+    assert.ok(fixed.check.ok, JSON.stringify(fixed.check.files[0].errors));
+    assert.equal(fixed.dense.length, 0);
+    assert.deepEqual(fixed.check.files[0].warnings, []);
+    assert.ok(fixed.thinned.removed > 0);
+    assert.ok(fixed.files[0].check.facts.densest <= DENSE_LIMIT);
+    assert.equal(fixed.files[0].stats.stitches, plain.files[0].stats.stitches - fixed.thinned.removed);
+    assert.deepEqual([fixed.files[0].check.facts.width, fixed.files[0].check.facts.height], [plain.files[0].check.facts.width, plain.files[0].check.facts.height], 'the file keeps its size');
+    assert.ok(fixed.files[0].check.facts.deviation <= 1, 'every stitch still lies on the design');
+    assert.match(guideText(d, fixed, { tacks: true }), /Dense spots were thinned: \d+ needle holes left out/);
+  }
+  // a design drawn with the hoop turned: the spot is reported where it is on screen
+  d.turn = 1;
+  for (const o of d.objects) for (const s of o.stitches) { s.x += 300; s.y += 100; }
+  const turned = planExport(d, {});
+  assert.equal(turned.dense.length, 1);
+  assert.ok(Math.abs(turned.dense[0].x - 300) <= 10 && Math.abs(turned.dense[0].y - 100) <= 10, JSON.stringify(turned.dense[0]));
 });

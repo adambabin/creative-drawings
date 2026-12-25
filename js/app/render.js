@@ -71,6 +71,14 @@ export function fitView() {
   fitted = { zoom: S.view.zoom, ox: S.view.ox, oy: S.view.oy };
 }
 
+// Put a point of the design in the middle of the drawing area, at a given zoom.
+export function lookAt(p, zoom) {
+  const z = Math.max(0.03, Math.min(40, zoom));
+  S.view.zoom = z;
+  S.view.ox = W / 2 - p.x * z;
+  S.view.oy = H / 2 - p.y * z;
+}
+
 export function zoomAt(sx, sy, factor) {
   const z = Math.max(0.03, Math.min(40, S.view.zoom * factor));
   const w = toWorld(sx, sy);
@@ -584,6 +592,21 @@ export function draw() {
   else if (editing && S.tool === 'node') drawNodeOverlay(editing);
   if (!(editing && stitchMode)) drawSelection();
   drawTemp();
+
+  // a spot pointed out from the export window (a dense spot): a ring around one square millimetre
+  if (S.spot && !S.sim) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const p = toScreen(S.spot);
+    const r = Math.max(16, 9 * z);
+    for (const [w, c] of [[6, 'rgba(255,255,255,0.9)'], [2.5, '#d0342c']]) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.lineWidth = w;
+      ctx.strokeStyle = c;
+      ctx.stroke();
+    }
+    ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * S.view.ox, dpr * S.view.oy);
+  }
 
   if (S.sim && needle) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

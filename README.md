@@ -111,6 +111,17 @@ When a file is written:
 - every change of thread, and the end of the positioning tacks, is a colour change the machine
   stops at.
 
+**Dense spots.** Where the needle would go down more than 24 times within one square millimetre,
+thread can pile up into a lump or a nest under the fabric. The export window warns about such
+spots, **Show me** rings the spot on the design, and **Fix it** thins it in the files without
+changing how the design looks (`js/core/density.js`): a needle hole the thread only passes
+straight through is left out; a stitch that repeats its neighbour (the extra passes of a bold
+line, or stitches lying closer together than the thread is thick) is left out together with the
+stitch back; and where stitches fan out from one point, the ones too many stop up to 1.3 mm short
+of it. The ends of every line and the outline of the design stay where they are, and the drawing
+itself is not changed. A spot that is dense because parts of the design lie on top of each other
+cannot be thinned away like this, and the window says so.
+
 Then **every finished file is read back** from its bytes and compared with the design: header
 values, size, number of stitches, every stitch position, colour blocks, that everything lies
 inside the 100 × 100 mm the machine can sew, and that each file's stitches, placed where the

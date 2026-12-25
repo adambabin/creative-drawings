@@ -9,7 +9,7 @@ import { stitchPreset, newDesign, makePath } from '../core/model.js';
 import { threadHex, threadName } from '../core/threads.js';
 import { makeZip } from '../core/zip.js';
 import { planExport, guideText, guideNotes, checkNotes, machineSize, threadList, safeName, turnNote, FORMATS } from './exporting.js';
-import { drawPreview, fitView } from './render.js';
+import { drawPreview, fitView, lookAt } from './render.js';
 import { download, canShareFiles, shareFiles } from './io.js';
 import { setTool } from './tools.js';
 
@@ -176,7 +176,7 @@ export function textDialog({ x = 0, y = 0, edit = null } = {}) {
 }
 
 // ---------------------------------------------------------------- export
-const exportOpts = { tacks: true, keepOrder: false, format: 'pes' };
+const exportOpts = { tacks: true, keepOrder: false, format: 'pes', thin: false };
 
 function previewCanvas(plan, file, single) {
   const cv = h('canvas');
@@ -223,6 +223,7 @@ function printGuide(design, plan, opts) {
 
 export function exportDialog() {
   const design = S.design;
+  if (S.spot) { S.spot = null; refresh(); }
   let base = safeName(design.name);
   let plan = null;
   const body = h('div');
@@ -236,6 +237,19 @@ export function exportDialog() {
     setTool('select');
     setSelection(ids);
     refresh();
+  };
+
+  // close the window and point at the densest spot on the design
+  const showDense = () => {
+    const d = plan.dense[0];
+    if (!d) return;
+    dlg.close();
+    setTool('select');
+    setSelection(d.ids);
+    S.spot = { x: d.x, y: d.y, n: d.n };
+    lookAt(d, 2.6);
+    refresh();
+    toast(`Marked: the needle goes down ${d.n} times within one millimetre here. Fix it in the export window thins it for you.`, '', { label: 'Back to export', run: exportDialog }, 'dense');
   };
 
   function render() {
@@ -291,7 +305,21 @@ export function exportDialog() {
           h('ul', null, c.files.map((f) => h('li', null,
             `${f.name}: ${f.facts.stitches.toLocaleString()} stitches in ${f.facts.blocks} colour step${f.facts.blocks === 1 ? '' : 's'}, ${mm(f.facts.width)} × ${mm(f.facts.height)} mm, shortest stitch ${mm(f.facts.shortest)} mm, longest move ${mm(f.facts.longestMove, 0)} mm${f.facts.deviation !== undefined ? `, placed within ${mm(Math.max(f.facts.deviation, 0.5), 2)} mm of the design` : ''}.`))),
           h('p', { class: 'note', style: { margin: '4px 0 0' } }, 'The check reads the files the way the format is documented and the way Brother’s own files are laid out. It cannot stand in for a test on your machine.')));
-        if (warn.length) out.push(h('div', { class: 'callout', id: 'export-warn' }, h('b', null, 'Worth a look: '), h('ul', null, warn.map((w) => h('li', null, w)))));
+        const t = plan.thinned;
+        if (plan.thin && t.removed + t.moved > 0) {
+          out.push(h('div', { class: 'callout info', id: 'export-thinned' },
+            h('b', null, plan.dense.length ? 'Dense spots thinned as far as possible. ' : 'Dense spots fixed. '),
+            `${[t.removed ? `${t.removed} needle hole${t.removed === 1 ? ' is' : 's are'} left out` : '', t.moved ? `${t.moved} stitch${t.moved === 1 ? ' is' : 'es are'} shortened` : ''].filter(Boolean).join(' and ')} where thread would have piled up. The design keeps its shape; your drawing is not changed, only the files. `,
+            h('button', { class: 'linkbtn', onclick: () => { exportOpts.thin = false; render(); } }, 'Undo')));
+        }
+        if (warn.length) {
+          const dense = plan.dense.length > 0;
+          out.push(h('div', { class: 'callout', id: 'export-warn' }, h('b', null, 'Worth a look: '), h('ul', null, warn.map((w) => h('li', null, w))),
+            dense && plan.thin ? h('p', { style: { margin: '6px 0 0' } }, 'What is left cannot be thinned without changing how the design looks: parts of the design lie on top of each other there, or many lines start in the same place. Show me points to the spot, so you can move a part or take one out.') : null,
+            dense ? h('div', { class: 'callout-actions' },
+              !plan.thin ? h('button', { class: 'btn primary small', id: 'fix-dense', onclick: () => { exportOpts.thin = true; render(); }, title: 'Leave out needle holes the design does not need in that spot' }, 'Fix it') : null,
+              h('button', { class: 'btn outline small', id: 'show-dense', onclick: showDense, title: 'Close this window and mark the spot on the design' }, 'Show me')) : null));
+        }
       }
 
       if (plan.multi) {
@@ -438,6 +466,7 @@ function helpBody() {
       h('li', null, h('b', null, 'PES'), ' is the Brother file type and keeps the thread colours. ', h('b', null, 'DST'), ' is a second type the machine also reads: the same stitches, but no thread colours, so go by the thread order in the stitch-out guide. Try DST if a PES file gives trouble on your machine.'),
       h('li', null, 'Every finished file is read back and compared with your design before you can download it: its size, the number of stitches, the colour steps, that every stitch is inside the 100 × 100 mm the machine can sew, and that the hoop positions line up. The result is shown at the top of the export window.'),
       h('li', null, 'Stitches shorter than 0.4 mm are left out when the file is written, and no stitch is sewn twice in the same hole: very short stitches make thread pile up under the fabric.'),
+      h('li', null, h('b', null, 'Dense spots: '), 'if the needle would go down more than 24 times within one square millimetre, thread can pile up there, and the export window says so. ', h('b', null, 'Fix it'), ' thins the spot in the files: it leaves out needle holes the design does not need there (repeated passes of a bold line, holes the thread only passes through), and where stitches fan out from one point it stops some of them a little short. The design keeps its shape and your drawing is not changed. ', h('b', null, 'Show me'), ' closes the window and rings the spot on the design. If Fix it cannot thin a spot far enough, parts of the design lie on top of each other there: move one, or take one out.'),
       h('li', null, h('b', null, 'Check on the machine: '), 'after loading a file, the machine should show the size named in the stitch-out guide and the whole picture. If it shows another size or part of the picture is missing, do not sew that file.'),
       h('li', null, 'Files exported before this check was added should be exported again.')),
     h('h4', null, 'Getting files into Artspira'),

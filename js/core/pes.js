@@ -18,6 +18,8 @@
 
 import { THREADS } from './threads.js';
 
+import { thinDense } from './density.js';
+
 export const STITCH = 0, JUMP = 1, TRIM = 2, END = 4, COLOR_CHANGE = 5;
 
 const MAX_STITCH = 121;      // 12.1 mm: longer stitches are split so every machine can sew them
@@ -71,11 +73,13 @@ export function cleanStitches(pts, min = MIN_STITCH) {
 }
 
 // runs: [{ pts: [{x,y}], color: paletteIndex, stopBefore?: bool }]
-// Returns { cmds: [[x, y, command]], colors: [paletteIndex per thread], merged } in integer 0.1 mm
-// units. `merged` counts the too-short stitches that were taken out.
-export function runsToCommands(runs, { dx = 0, dy = 0, minStitch = MIN_STITCH } = {}) {
-  const cmds = [];
-  const colors = [];
+// Returns { cmds: [[x, y, command]], colors: [paletteIndex per thread], merged, thinned } in integer
+// 0.1 mm units. `merged` counts the too-short stitches that were taken out.
+// `thin`: a number of needle holes per square millimetre; spots denser than that are thinned out
+// (see density.js) and `thinned` says what was done: { removed, moved, before, after }.
+export function runsToCommands(runs, { dx = 0, dy = 0, minStitch = MIN_STITCH, thin = 0 } = {}) {
+  // 1. what each run adds to the file: the needle holes it sews, and how the needle gets to the first
+  const parts = [];
   let last = null;
   let lastColor = null;
   let merged = 0;
@@ -95,28 +99,40 @@ export function runsToCommands(runs, { dx = 0, dy = 0, minStitch = MIN_STITCH } 
       pts.push(q);
     }
     const first = pts[0];
-    let from = 1;
-    if (lastColor === null) {
-      colors.push(run.color);
-      cmds.push([first.x, first.y, JUMP], [first.x, first.y, STITCH]);
-    } else if (run.color !== lastColor || run.stopBefore) {
-      colors.push(run.color);
-      cmds.push([last.x, last.y, COLOR_CHANGE], [first.x, first.y, JUMP], [first.x, first.y, STITCH]);
-    } else {
+    let how = 'sew', from = 0;
+    if (lastColor === null) how = 'start';
+    else if (run.color !== lastColor || run.stopBefore) how = 'color';
+    else {
       const gap = Math.hypot(first.x - last.x, first.y - last.y);
-      if (gap > JOIN) cmds.push([first.x, first.y, JUMP], [first.x, first.y, STITCH]);
-      else if (gap >= minStitch) cmds.push([first.x, first.y, STITCH]);
-      else {
+      if (gap > JOIN) how = 'jump';
+      else if (gap < minStitch) {
         // starts where the last run ended: sew straight on (and skip a too-short first stitch)
+        from = 1;
         while (from < pts.length - 1 && Math.hypot(pts[from].x - last.x, pts[from].y - last.y) < minStitch) { from++; merged++; }
       }
     }
-    for (let i = from; i < pts.length; i++) cmds.push([pts[i].x, pts[i].y, STITCH]);
+    parts.push({ how, color: run.color, pts: from ? pts.slice(from) : pts });
     last = pts[pts.length - 1];
     lastColor = run.color;
   }
-  if (last) cmds.push([last.x, last.y, END]);
-  return { cmds, colors, merged };
+
+  // 2. thin out dense spots, if asked
+  const thinned = thin > 0 ? thinDense(parts.map((part) => part.pts), { limit: thin, min: minStitch, maxStitch: MAX_STITCH }) : null;
+
+  // 3. the commands
+  const cmds = [];
+  const colors = [];
+  let prev = null;
+  for (const part of parts) {
+    const first = part.pts[0];
+    if (part.how === 'start') { colors.push(part.color); cmds.push([first.x, first.y, JUMP]); }
+    else if (part.how === 'color') { colors.push(part.color); cmds.push([prev.x, prev.y, COLOR_CHANGE], [first.x, first.y, JUMP]); }
+    else if (part.how === 'jump') cmds.push([first.x, first.y, JUMP]);
+    for (const q of part.pts) cmds.push([q.x, q.y, STITCH]);
+    prev = part.pts[part.pts.length - 1];
+  }
+  if (prev) cmds.push([prev.x, prev.y, END]);
+  return { cmds, colors, merged, thinned };
 }
 
 export function commandBounds(cmds) {
